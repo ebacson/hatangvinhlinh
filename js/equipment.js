@@ -1,5 +1,5 @@
 /** Quản lý thiết bị trạm — root RTDB `equipment/{CSHT_…}` (chủng loại + thông số KT). */
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=131';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=132';
 
 const BASE = '/hatangvinhlinh';
 
@@ -81,7 +81,7 @@ const TYPE_IDS = new Set(equipmentTypes().map((t) => t.id));
 export async function loadEquipmentCatalog() {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=131`)
+    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=132`)
       .then((r) => {
         if (!r.ok) throw new Error('Không tải được file thiết bị');
         return r.json();
@@ -347,21 +347,68 @@ export function equipmentDeviceMatchKey(device) {
   return '';
 }
 
+/** Tất cả khóa nhận diện (id + serial) — dùng khi so khớp thu hồi. */
+export function equipmentDeviceMatchKeys(device) {
+  const keys = [];
+  const id = String(device?.deviceId || '').trim();
+  if (id) keys.push(`id:${id}`);
+  const serial = normalizeEquipmentSerial(
+    device?.serial || device?.serial_dan_lanh || device?.serial_dan_nong || ''
+  );
+  if (serial) keys.push(`sn:${serial}`);
+  return keys;
+}
+
+/**
+ * Giữ deviceId cũ khi thêm/sửa: khớp theo serial hoặc cùng vị trí,
+ * tránh gán id mới làm hệ thống tưởng thiết bị cũ bị thu hồi.
+ */
+export function reuseOrAssignEquipmentDeviceId(device, prevList = [], index = 0) {
+  const d = device && typeof device === 'object' ? { ...device } : {};
+  if (String(d.deviceId || '').trim()) return d;
+  const serial = normalizeEquipmentSerial(
+    d.serial || d.serial_dan_lanh || d.serial_dan_nong || ''
+  );
+  if (serial) {
+    const prevHit = (prevList || []).find(
+      (p) =>
+        normalizeEquipmentSerial(p?.serial || p?.serial_dan_lanh || p?.serial_dan_nong || '') ===
+        serial
+    );
+    if (prevHit?.deviceId) {
+      d.deviceId = String(prevHit.deviceId).trim();
+      return d;
+    }
+  }
+  const prevAt = prevList?.[index];
+  if (prevAt?.deviceId) {
+    const prevSerial = normalizeEquipmentSerial(
+      prevAt.serial || prevAt.serial_dan_lanh || prevAt.serial_dan_nong || ''
+    );
+    if (!serial || !prevSerial || serial === prevSerial) {
+      d.deviceId = String(prevAt.deviceId).trim();
+      return d;
+    }
+  }
+  return ensureEquipmentDeviceId(d);
+}
+
 /** Thiết bị có trên prev nhưng không còn trên next → đưa Kho. */
 export function diffRemovedEquipmentDevices(prevList, nextList) {
   const nextKeys = new Set();
   for (let i = 0; i < (nextList || []).length; i++) {
-    const k = equipmentDeviceMatchKey(nextList[i]);
-    if (k) nextKeys.add(k);
+    for (const k of equipmentDeviceMatchKeys(nextList[i])) nextKeys.add(k);
   }
   const removed = [];
   for (let i = 0; i < (prevList || []).length; i++) {
     const d = prevList[i];
     if (!d || typeof d !== 'object') continue;
     if (!countEquipmentDataFields(d) && !d.deviceId) continue;
-    const k = equipmentDeviceMatchKey(d);
-    if (k) {
-      if (!nextKeys.has(k)) removed.push({ device: d, index: i });
+    const keys = equipmentDeviceMatchKeys(d);
+    if (keys.length) {
+      // Còn trên next nếu trùng bất kỳ id hoặc serial.
+      if (keys.some((k) => nextKeys.has(k))) continue;
+      removed.push({ device: d, index: i });
       continue;
     }
     // Không id/serial: coi là còn nếu còn slot cùng vị trí còn dữ liệu

@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=131';
+} from './config.js?v=132';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=131';
+} from './forecast.js?v=132';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=131';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=131';
+} from './stats.js?v=132';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=132';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -69,13 +69,14 @@ import {
   findEquipmentSerialConflict,
   isUniqueEquipmentField,
   ensureEquipmentDeviceId,
+  reuseOrAssignEquipmentDeviceId,
   appendEquipmentHistory,
   sanitizeEquipmentDevice,
   diffRemovedEquipmentDevices,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=131';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=131';
+} from './equipment.js?v=132';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=132';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3552,15 +3553,27 @@ async function saveEquipment() {
   const prevList = equipmentDevicesByCsht(csht)[typeId] || [];
   const prevByKey = new Map();
   for (const d of prevList) {
-    const k = d?.deviceId ? `id:${d.deviceId}` : null;
-    if (k) prevByKey.set(k, d);
+    if (d?.deviceId) prevByKey.set(`id:${d.deviceId}`, d);
+    const sn = String(d?.serial || d?.serial_dan_lanh || d?.serial_dan_nong || '')
+      .trim()
+      .replace(/\s+/g, '')
+      .toUpperCase();
+    if (sn) prevByKey.set(`sn:${sn}`, d);
   }
   const devices = (equipmentDraft.byType[typeId] || [])
-    .map((raw) => {
+    .map((raw, index) => {
       let d = typeId === 'binh_acquy' ? applyBinhAcquyInferredFields(raw) : raw;
-      d = sanitizeEquipmentDevice(typeDef, ensureEquipmentDeviceId(d));
+      // Giữ deviceId cũ (theo serial/vị trí) trước khi gán id mới — tránh hiểu nhầm thu hồi.
+      d = sanitizeEquipmentDevice(typeDef, reuseOrAssignEquipmentDeviceId(d, prevList, index));
       if (!countEquipmentDataFields(d)) return null;
-      const prev = d.deviceId ? prevByKey.get(`id:${d.deviceId}`) : null;
+      const sn = String(d.serial || d.serial_dan_lanh || d.serial_dan_nong || '')
+        .trim()
+        .replace(/\s+/g, '')
+        .toUpperCase();
+      const prev =
+        (d.deviceId && prevByKey.get(`id:${d.deviceId}`)) ||
+        (sn && prevByKey.get(`sn:${sn}`)) ||
+        null;
       const isNew = !prev;
       d = appendEquipmentHistory(d, {
         at: nowMs,
