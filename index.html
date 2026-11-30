@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=144" />
+    <link rel="stylesheet" href="css/app.css?v=145" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -536,23 +536,35 @@
           </div>
         </div>
 
-        <div id="detail-equipment-site-create-panel" class="sheet-panel" hidden>
+        <div id="detail-equipment-site-panel" class="sheet-panel" hidden>
           <section class="sheet-block">
-            <h3 class="sheet-block-title">Thêm trạm (CSHT)</h3>
-            <p class="muted tiny">Chỉ admin/root. Mã CSHT và tên trạm bắt buộc; mã trạm, tọa độ có thể cập nhật sau.</p>
+            <h3 class="sheet-block-title" id="eq-site-form-title">Thêm trạm (CSHT)</h3>
+            <p class="muted tiny" id="eq-site-form-hint">Chỉ admin/root. Mã CSHT và tên trạm bắt buộc.</p>
             <div class="field-grid">
               <div class="field field-span">
-                <label for="f-new-ma-csht">Mã CSHT (*)</label>
-                <input id="f-new-ma-csht" type="text" placeholder="VD: CSHT_QTI_00001" maxlength="64" autocomplete="off" />
+                <label for="f-eq-site-csht">Mã CSHT (*)</label>
+                <input id="f-eq-site-csht" type="text" placeholder="VD: CSHT_QTI_00001" maxlength="64" autocomplete="off" />
               </div>
               <div class="field field-span">
-                <label for="f-new-ten-tram">Tên trạm (*)</label>
-                <input id="f-new-ten-tram" type="text" placeholder="Tên trạm / site" maxlength="160" autocomplete="off" />
+                <label for="f-eq-site-ten">Tên trạm (*)</label>
+                <input id="f-eq-site-ten" type="text" placeholder="Tên trạm / site" maxlength="160" autocomplete="off" />
+              </div>
+              <div class="field field-span">
+                <label for="f-eq-site-ma-tram">Mã trạm (hiển thị)</label>
+                <input id="f-eq-site-ma-tram" type="text" placeholder="VD: VLH008M-QTI" maxlength="80" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="f-eq-site-lat">LAT</label>
+                <input id="f-eq-site-lat" type="text" inputmode="decimal" placeholder="Vĩ độ" maxlength="24" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="f-eq-site-long">LONG</label>
+                <input id="f-eq-site-long" type="text" inputmode="decimal" placeholder="Kinh độ" maxlength="24" autocomplete="off" />
               </div>
             </div>
           </section>
           <div class="sheet-actions">
-            <button type="button" class="btn sheet-save" id="detail-save-equipment-site">Tạo trạm</button>
+            <button type="button" class="btn sheet-save" id="detail-save-equipment-site">Lưu</button>
           </div>
         </div>
 
@@ -634,6 +646,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=144"></script>
+    <script type="module" src="js/app.js?v=145"></script>
   </body>
 </html>
