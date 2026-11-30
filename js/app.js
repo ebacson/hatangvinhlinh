@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=133';
+} from './config.js?v=134';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=133';
+} from './forecast.js?v=134';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=133';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=133';
+} from './stats.js?v=134';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=134';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -76,8 +76,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=133';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=133';
+} from './equipment.js?v=134';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=134';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3577,9 +3577,11 @@ async function saveEquipment() {
         .trim()
         .replace(/\s+/g, '')
         .toUpperCase();
+      // Đổi serial: vẫn khớp theo deviceId hoặc cùng index (đang sửa máy đó).
       const prev =
         (d.deviceId && prevByKey.get(`id:${d.deviceId}`)) ||
         (sn && prevByKey.get(`sn:${sn}`)) ||
+        prevList[index] ||
         null;
       const isNew = !prev;
       d = appendEquipmentHistory(d, {

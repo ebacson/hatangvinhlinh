@@ -1,5 +1,5 @@
 /** Quản lý thiết bị trạm — root RTDB `equipment/{CSHT_…}` (chủng loại + thông số KT). */
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=133';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=134';
 
 const BASE = '/hatangvinhlinh';
 
@@ -81,7 +81,7 @@ const TYPE_IDS = new Set(equipmentTypes().map((t) => t.id));
 export async function loadEquipmentCatalog() {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=133`)
+    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=134`)
       .then((r) => {
         if (!r.ok) throw new Error('Không tải được file thiết bị');
         return r.json();
@@ -165,6 +165,15 @@ function isSerialField(f) {
   return /serial/i.test(f?.key || '') || /^serial\b/i.test(f?.label || '');
 }
 
+/**
+ * Chỉ serial định danh thiết bị mới chặn trùng.
+ * Không tính serial_module_* / serial phụ (tránh báo trùng oan khi sửa serial chính).
+ */
+export function isPrimaryUniqueSerialField(f) {
+  const k = String(f?.key || '').trim();
+  return k === 'serial' || k === 'serial_dan_lanh' || k === 'serial_dan_nong';
+}
+
 /** So khớp serial không phân biệt hoa thường và khoảng trắng. */
 export function normalizeEquipmentSerial(value) {
   return String(value || '')
@@ -174,13 +183,17 @@ export function normalizeEquipmentSerial(value) {
 }
 
 /**
- * Cùng loại thiết bị không được trùng số serial.
+ * Cùng loại thiết bị không được trùng số serial (field serial chính).
  * `existingElsewhere`: thiết bị loại này ở CSHT khác [{ device, csht, maTram }].
  * Trả về xung đột đầu tiên, hoặc null.
  */
 export function findEquipmentSerialConflict(typeDef, devices, existingElsewhere = []) {
-  const fields = (typeDef?.fields || []).filter(isSerialField);
+  const fields = (typeDef?.fields || []).filter(isPrimaryUniqueSerialField);
   if (!fields.length) return null;
+  const list = Array.isArray(devices) ? devices : [];
+  const currentIds = new Set(
+    list.map((d) => String(d?.deviceId || '').trim()).filter(Boolean)
+  );
   const seen = new Map();
   const register = (device, loc, report) => {
     const onDevice = new Set();
@@ -191,6 +204,8 @@ export function findEquipmentSerialConflict(typeDef, devices, existingElsewhere 
       onDevice.add(norm);
       const prev = seen.get(norm);
       if (prev && report) {
+        // Cùng deviceId → đang sửa serial của chính máy đó, không coi là trùng.
+        if (prev.deviceId && loc.deviceId && prev.deviceId === loc.deviceId) continue;
         return {
           serial: raw,
           fieldLabel: f.label || 'Serial',
@@ -205,17 +220,25 @@ export function findEquipmentSerialConflict(typeDef, devices, existingElsewhere 
           index: loc.index,
           csht: loc.csht || '',
           maTram: loc.maTram || '',
+          deviceId: loc.deviceId || '',
         });
       }
     }
     return null;
   };
   for (const row of existingElsewhere) {
-    register(row?.device || {}, { index: null, csht: row?.csht, maTram: row?.maTram }, false);
+    const id = String(row?.device?.deviceId || '').trim();
+    // Bỏ qua bản ghi cùng deviceId (điều chuyển / trùng nguồn).
+    if (id && currentIds.has(id)) continue;
+    register(
+      row?.device || {},
+      { index: null, csht: row?.csht, maTram: row?.maTram, deviceId: id },
+      false
+    );
   }
-  const list = Array.isArray(devices) ? devices : [];
   for (let i = 0; i < list.length; i += 1) {
-    const hit = register(list[i], { index: i, csht: '', maTram: '' }, true);
+    const id = String(list[i]?.deviceId || '').trim();
+    const hit = register(list[i], { index: i, csht: '', maTram: '', deviceId: id }, true);
     if (hit) return hit;
   }
   return null;
@@ -362,6 +385,7 @@ export function equipmentDeviceMatchKeys(device) {
 /**
  * Giữ deviceId cũ khi thêm/sửa: khớp theo serial hoặc cùng vị trí,
  * tránh gán id mới làm hệ thống tưởng thiết bị cũ bị thu hồi.
+ * Đổi serial tại cùng index vẫn giữ deviceId (đang sửa máy đó).
  */
 export function reuseOrAssignEquipmentDeviceId(device, prevList = [], index = 0) {
   const d = device && typeof device === 'object' ? { ...device } : {};
@@ -382,13 +406,9 @@ export function reuseOrAssignEquipmentDeviceId(device, prevList = [], index = 0)
   }
   const prevAt = prevList?.[index];
   if (prevAt?.deviceId) {
-    const prevSerial = normalizeEquipmentSerial(
-      prevAt.serial || prevAt.serial_dan_lanh || prevAt.serial_dan_nong || ''
-    );
-    if (!serial || !prevSerial || serial === prevSerial) {
-      d.deviceId = String(prevAt.deviceId).trim();
-      return d;
-    }
+    // Cùng slot khi sửa (kể cả đổi serial) → giữ id cũ.
+    d.deviceId = String(prevAt.deviceId).trim();
+    return d;
   }
   return ensureEquipmentDeviceId(d);
 }
@@ -396,6 +416,7 @@ export function reuseOrAssignEquipmentDeviceId(device, prevList = [], index = 0)
 /** Thiết bị có trên prev nhưng không còn trên next → đưa Kho. */
 export function diffRemovedEquipmentDevices(prevList, nextList) {
   const nextKeys = new Set();
+  const nextUsedByIndex = new Set();
   for (let i = 0; i < (nextList || []).length; i++) {
     for (const k of equipmentDeviceMatchKeys(nextList[i])) nextKeys.add(k);
   }
@@ -405,14 +426,20 @@ export function diffRemovedEquipmentDevices(prevList, nextList) {
     if (!d || typeof d !== 'object') continue;
     if (!countEquipmentDataFields(d) && !d.deviceId) continue;
     const keys = equipmentDeviceMatchKeys(d);
+    if (keys.length && keys.some((k) => nextKeys.has(k))) continue;
+    // Đổi serial tại cùng index → vẫn là máy đó, không thu hồi.
+    if (
+      i < (nextList || []).length &&
+      !nextUsedByIndex.has(i) &&
+      countEquipmentDataFields(nextList[i])
+    ) {
+      nextUsedByIndex.add(i);
+      continue;
+    }
     if (keys.length) {
-      // Còn trên next nếu trùng bất kỳ id hoặc serial.
-      if (keys.some((k) => nextKeys.has(k))) continue;
       removed.push({ device: d, index: i });
       continue;
     }
-    // Không id/serial: coi là còn nếu còn slot cùng vị trí còn dữ liệu
-    if (i < (nextList || []).length && countEquipmentDataFields(nextList[i])) continue;
     removed.push({ device: d, index: i });
   }
   return removed;
@@ -421,6 +448,7 @@ export function diffRemovedEquipmentDevices(prevList, nextList) {
 /**
  * Gộp danh sách khi đang Thêm TB: giữ thiết bị cũ trên CSHT nếu draft thiếu,
  * chỉ thêm các máy mới (không khớp id/serial với prev).
+ * Đổi serial tại cùng index vẫn tính là cùng máy.
  */
 export function mergeEquipmentPrevWithDraft(prevList, nextList, typeDef) {
   const prev = Array.isArray(prevList) ? prevList : [];
@@ -442,7 +470,8 @@ export function mergeEquipmentPrevWithDraft(prevList, nextList, typeDef) {
         break;
       }
     }
-    if (match < 0 && !pk.length && i < next.length && !usedNext.has(i) && countEquipmentDataFields(next[i])) {
+    // Cùng vị trí: đang sửa máy (có thể đã đổi serial).
+    if (match < 0 && i < next.length && !usedNext.has(i) && countEquipmentDataFields(next[i])) {
       match = i;
     }
     if (match >= 0) {
