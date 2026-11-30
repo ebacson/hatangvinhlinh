@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=140';
+} from './config.js?v=141';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=140';
+} from './forecast.js?v=141';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=140';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=140';
+} from './stats.js?v=141';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=141';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=140';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=140';
+} from './equipment.js?v=141';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=141';
 
 
 const app = initializeApp(firebaseConfig);
@@ -343,21 +343,30 @@ function withPreservedScroll(el, update) {
   el.scrollTop = top;
 }
 
-/** Bỏ tiền tố SL/UL/4G… để gom cùng một mã trạm vật lý. */
+/**
+ * Mã trạm lõi cho máy nổ / nhiên liệu: bỏ hẳn SL/UL/3G/4G/…
+ * (mỗi trạm 1 máy nổ; cảnh báo có thể nằm trên nhiều node).
+ */
 function coreMaTram(raw) {
-  return String(raw || '')
+  let n = String(raw || '')
     .trim()
     .toUpperCase()
-    .replace(/_/g, '-')
-    .replace(/^(UL|GU|3G|4G|5G|SR|SL|GTEL)-/i, '');
+    .replace(/_/g, '-');
+  let prev = '';
+  while (n && n !== prev) {
+    prev = n;
+    n = n.replace(/^(UL|GU|3G|4G|5G|SR|SL|GTEL)-/i, '');
+  }
+  return n;
 }
 
-/** Gom theo CSHT nếu có; không thì theo mã trạm lõi. */
+/** Gom nhiên liệu / máy nổ luôn theo mã lõi (không theo tiền tố node). */
 function stationGroupKey(s) {
+  const core = coreMaTram(s?.profile?.maTram || s?.stationKey);
+  if (core) return `core:${core}`;
   const csht = String(s?.profile?.maCsht || '').trim();
   if (csht) return `csht:${csht}`;
-  const core = coreMaTram(s?.profile?.maTram || s?.stationKey);
-  return `core:${core || s?.stationKey || ''}`;
+  return `key:${s?.stationKey || ''}`;
 }
 
 function stationFuelMergeScore(s) {
@@ -399,7 +408,7 @@ function pickBestMayNoMember(members) {
   return best;
 }
 
-/** Gộp các node RTDB cùng CSHT / mã trạm (vd. SL-… + UL-…). */
+/** Gộp mọi node SL/UL/3G/4G… cùng mã lõi → 1 trạm máy nổ / 1 phép tính NL. */
 function mergeGeneratorStationGroups(rawList) {
   const buckets = new Map();
   for (const s of rawList) {
@@ -412,19 +421,33 @@ function mergeGeneratorStationGroups(rawList) {
     members.sort((a, b) => stationFuelMergeScore(b) - stationFuelMergeScore(a));
     const primary = members[0];
     const mayNoMember = pickBestMayNoMember(members);
-    const aliases = [
-      ...new Set(members.map((m) => String(m.profile?.maTram || m.stationKey || '').trim()).filter(Boolean)),
-    ];
     const displayMaTram =
       coreMaTram(primary.profile?.maTram || primary.stationKey) ||
       primary.profile?.maTram ||
       primary.stationKey;
+    const maCsht =
+      String(primary.profile?.maCsht || '').trim() ||
+      members.map((m) => String(m.profile?.maCsht || '').trim()).find(Boolean) ||
+      '';
     const runs =
       members.length === 1
         ? primary.runs || []
         : dedupeRuns(members.flatMap((m) => m.runs || []));
+    // Stats: lấy bản có runMinutesSinceRefuel / total đầy đủ nhất (thường cùng primary).
+    let stats = primary.stats || {};
+    for (const m of members) {
+      const a = toNum(m.stats?.runMinutesSinceRefuel);
+      const b = toNum(stats.runMinutesSinceRefuel);
+      if (a != null && (b == null || a >= b)) stats = m.stats || stats;
+    }
     out.push({
       ...primary,
+      profile: {
+        ...(primary.profile || {}),
+        maTram: displayMaTram,
+        maCsht: maCsht || primary.profile?.maCsht || null,
+      },
+      stats,
       mayNoLastAlertType: mayNoMember?.mayNoLastAlertType || primary.mayNoLastAlertType,
       mayNoScAtMillis: mayNoMember?.mayNoScAtMillis || primary.mayNoScAtMillis,
       deviceStatus: {
@@ -435,7 +458,7 @@ function mergeGeneratorStationGroups(rawList) {
       runs,
       displayMaTram,
       groupMembers: members.map((m) => m.stationKey),
-      groupAliases: aliases,
+      groupAliases: [],
     });
   }
   return out;
@@ -1298,12 +1321,6 @@ function renderStations() {
         : '--';
       const genLabel = generator || 'chưa đặt tên';
       const active = s.mayNoLastAlertType === 'SC';
-      const multi = (s.groupMembers || []).length > 1;
-      const aliasLine = multi
-        ? `<p class="station-aliases muted tiny">Gộp ${escapeHtml(
-            (s.groupAliases || []).join(' · ')
-          )}</p>`
-        : '';
       const historyBtn = canManageRunHistory()
         ? `<button type="button" class="btn station-action-btn" data-action="history" data-key="${escapeAttr(
             s.stationKey
@@ -1334,7 +1351,6 @@ function renderStations() {
         </header>
         <p class="station-name">${escapeHtml(name)}</p>
         <p class="station-addr">${escapeHtml(addr)}</p>
-        ${aliasLine}
 
         <div class="station-kv">
           <div class="station-kv-row">
