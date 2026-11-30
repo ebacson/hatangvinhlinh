@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=138';
+} from './config.js?v=139';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,16 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=138';
+} from './forecast.js?v=139';
 import {
   extractMayNoRuns,
+  dedupeRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=138';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=138';
+} from './stats.js?v=139';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=139';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -76,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=138';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=138';
+} from './equipment.js?v=139';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=139';
 
 
 const app = initializeApp(firebaseConfig);
@@ -342,8 +343,114 @@ function withPreservedScroll(el, update) {
   el.scrollTop = top;
 }
 
-function generatorStations() {
+/** Bỏ tiền tố SL/UL/4G… để gom cùng một mã trạm vật lý. */
+function coreMaTram(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, '-')
+    .replace(/^(UL|GU|3G|4G|5G|SR|SL|GTEL)-/i, '');
+}
+
+/** Gom theo CSHT nếu có; không thì theo mã trạm lõi. */
+function stationGroupKey(s) {
+  const csht = String(s?.profile?.maCsht || '').trim();
+  if (csht) return `csht:${csht}`;
+  const core = coreMaTram(s?.profile?.maTram || s?.stationKey);
+  return `core:${core || s?.stationKey || ''}`;
+}
+
+function stationFuelMergeScore(s) {
+  let score = 0;
+  const p = s?.profile || {};
+  if (p.lastFuelPercent != null) score += 10;
+  if (p.fuelRateLitersPerHour != null) score += 5;
+  if (p.tankCapacityLiters != null) score += 5;
+  if (String(p.generatorName || '').trim()) score += 2;
+  if (s?.mayNoLastAlertType === 'SC') score += 20;
+  if (normalizeAlertSource(s?.deviceStatus?.MAY_NO_EAS?.lastSource) === 'fms') score += 8;
+  const seen =
+    toNum(s?.deviceStatus?.MAY_NO_EAS?.lastSeenAt) ||
+    toNum(s?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) ||
+    0;
+  score += Math.min(seen / 1e13, 2);
+  return score;
+}
+
+function pickBestMayNoMember(members) {
+  let best = members[0];
+  for (const m of members) {
+    const bestSc = best?.mayNoLastAlertType === 'SC';
+    const curSc = m?.mayNoLastAlertType === 'SC';
+    if (curSc && !bestSc) {
+      best = m;
+      continue;
+    }
+    if (curSc && bestSc) {
+      if ((m.mayNoScAtMillis || 0) > (best.mayNoScAtMillis || 0)) best = m;
+      continue;
+    }
+    if (!bestSc) {
+      const a = toNum(m?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || 0;
+      const b = toNum(best?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || 0;
+      if (a > b) best = m;
+    }
+  }
+  return best;
+}
+
+/** Gộp các node RTDB cùng CSHT / mã trạm (vd. SL-… FMS + UL-… SMS). */
+function mergeGeneratorStationGroups(rawList) {
+  const buckets = new Map();
+  for (const s of rawList) {
+    const key = stationGroupKey(s);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(s);
+  }
+  const out = [];
+  for (const members of buckets.values()) {
+    members.sort((a, b) => stationFuelMergeScore(b) - stationFuelMergeScore(a));
+    const primary = members[0];
+    const mayNoMember = pickBestMayNoMember(members);
+    const aliases = [
+      ...new Set(members.map((m) => String(m.profile?.maTram || m.stationKey || '').trim()).filter(Boolean)),
+    ];
+    const sources = [
+      ...new Set(members.map((m) => normalizeAlertSource(m?.deviceStatus?.MAY_NO_EAS?.lastSource))),
+    ];
+    const displayMaTram =
+      coreMaTram(primary.profile?.maTram || primary.stationKey) ||
+      primary.profile?.maTram ||
+      primary.stationKey;
+    const runs =
+      members.length === 1
+        ? primary.runs || []
+        : dedupeRuns(members.flatMap((m) => m.runs || []));
+    out.push({
+      ...primary,
+      mayNoLastAlertType: mayNoMember?.mayNoLastAlertType || primary.mayNoLastAlertType,
+      mayNoScAtMillis: mayNoMember?.mayNoScAtMillis || primary.mayNoScAtMillis,
+      deviceStatus: {
+        ...(primary.deviceStatus || {}),
+        MAY_NO_EAS:
+          mayNoMember?.deviceStatus?.MAY_NO_EAS || primary.deviceStatus?.MAY_NO_EAS || {},
+      },
+      runs,
+      displayMaTram,
+      groupMembers: members.map((m) => m.stationKey),
+      groupAliases: aliases,
+      groupSources: sources,
+    });
+  }
+  return out;
+}
+
+function rawGeneratorStations() {
   return state.stations.filter((s) => !!(s.deviceStatus && s.deviceStatus.MAY_NO_EAS));
+}
+
+function generatorStations() {
+  return mergeGeneratorStationGroups(rawGeneratorStations());
 }
 
 function filteredStations() {
@@ -351,18 +458,27 @@ function filteredStations() {
   let list = generatorStations();
   if (q) {
     list = list.filter((s) => {
-      const code = (s.profile.maTram || s.stationKey).toLowerCase();
+      const code = (s.displayMaTram || s.profile.maTram || s.stationKey).toLowerCase();
+      const aliases = (s.groupAliases || []).join(' ').toLowerCase();
       const name = (s.profile.tenTram || '').toLowerCase();
       const csht = (s.profile.maCsht || '').toLowerCase();
       const khoa = lockCodeForCsht(s.profile.maCsht).toLowerCase();
-      return code.includes(q) || name.includes(q) || csht.includes(q) || khoa.includes(q);
+      return (
+        code.includes(q) ||
+        aliases.includes(q) ||
+        name.includes(q) ||
+        csht.includes(q) ||
+        khoa.includes(q)
+      );
     });
   }
   return [...list].sort((a, b) => {
     const pa = stationForecast(a) ?? Infinity;
     const pb = stationForecast(b) ?? Infinity;
     if (pa !== pb) return pa - pb;
-    return (a.profile.maTram || a.stationKey).localeCompare(b.profile.maTram || b.stationKey, 'vi');
+    const ac = a.displayMaTram || a.profile.maTram || a.stationKey;
+    const bc = b.displayMaTram || b.profile.maTram || b.stationKey;
+    return ac.localeCompare(bc, 'vi');
   });
 }
 
@@ -383,7 +499,7 @@ function alertSourceBadge(source) {
 
 function activeAlerts(deviceTypes) {
   const types = Array.isArray(deviceTypes) ? deviceTypes : [deviceTypes];
-  const rows = [];
+  const best = new Map();
   for (const s of state.stations) {
     for (const deviceType of types) {
       const key = sanitizeKey(deviceType);
@@ -392,9 +508,10 @@ function activeAlerts(deviceTypes) {
       const scAt = toNum(status.scAtMillis);
       const updatedAt = toNum(status.updatedAt) || 0;
       const source = normalizeAlertSource(status.lastSource);
-      rows.push({
+      const groupKey = `${stationGroupKey(s)}|${deviceType}`;
+      const row = {
         stationKey: s.stationKey,
-        maTram: s.profile.maTram || s.stationKey,
+        maTram: coreMaTram(s.profile.maTram || s.stationKey) || s.profile.maTram || s.stationKey,
         tenTram: s.profile.tenTram || '',
         alertAt: scAt || updatedAt,
         scEventTime: status.scEventTime || null,
@@ -405,10 +522,21 @@ function activeAlerts(deviceTypes) {
         clearedBy: status.clearedBy || null,
         deviceType,
         source,
-      });
+      };
+      const prev = best.get(groupKey);
+      if (!prev) {
+        best.set(groupKey, row);
+        continue;
+      }
+      // Ưu tiên FMS, rồi SC mới hơn — tránh 2 thẻ cùng trạm (SL/UL).
+      if (prev.source !== 'fms' && row.source === 'fms') {
+        best.set(groupKey, row);
+      } else if (prev.source === row.source && row.alertAt > prev.alertAt) {
+        best.set(groupKey, row);
+      }
     }
   }
-  return rows.sort((a, b) => a.maTram.localeCompare(b.maTram, 'vi'));
+  return [...best.values()].sort((a, b) => a.maTram.localeCompare(b.maTram, 'vi'));
 }
 
 function deviceTypeShortLabel(deviceType) {
@@ -695,14 +823,17 @@ function syncStatsFiltersUi(periodOptions) {
   }
 
   const stations = generatorStations().sort((a, b) =>
-    (a.profile.maTram || a.stationKey).localeCompare(b.profile.maTram || b.stationKey, 'vi')
+    (a.displayMaTram || a.profile.maTram || a.stationKey).localeCompare(
+      b.displayMaTram || b.profile.maTram || b.stationKey,
+      'vi'
+    )
   );
   const prev = state.statsStationKey;
   stSel.innerHTML =
     `<option value="">Tất cả trạm</option>` +
     stations
       .map((s) => {
-        const label = s.profile.maTram || s.stationKey;
+        const label = s.displayMaTram || s.profile.maTram || s.stationKey;
         const gen = (s.profile.generatorName || '').trim();
         const text = gen ? `${label} · ${gen}` : label;
         return `<option value="${escapeAttr(s.stationKey)}">${escapeHtml(text)}</option>`;
@@ -1153,7 +1284,7 @@ function renderStations() {
   withPreservedScroll(root, () => {
   root.innerHTML = list
     .map((s, index) => {
-      const code = s.profile.maTram || s.stationKey;
+      const code = s.displayMaTram || s.profile.maTram || s.stationKey;
       const name = s.profile.tenTram || 'Chưa có tên site';
       const maCsht = (s.profile.maCsht || '').trim();
       const generator = (s.profile.generatorName || '').trim();
@@ -1176,6 +1307,17 @@ function renderStations() {
         : '--';
       const genLabel = generator || 'chưa đặt tên';
       const active = s.mayNoLastAlertType === 'SC';
+      const multi = (s.groupMembers || []).length > 1;
+      const sourceBadges = (s.groupSources || [])
+        .map((src) => alertSourceBadge(src))
+        .join('');
+      const aliasLine = multi
+        ? `<p class="station-aliases muted tiny">Gộp ${escapeHtml(
+            (s.groupAliases || []).join(' · ')
+          )} ${sourceBadges}</p>`
+        : sourceBadges
+          ? `<p class="station-aliases muted tiny">${sourceBadges}</p>`
+          : '';
       const historyBtn = canManageRunHistory()
         ? `<button type="button" class="btn station-action-btn" data-action="history" data-key="${escapeAttr(
             s.stationKey
@@ -1206,6 +1348,7 @@ function renderStations() {
         </header>
         <p class="station-name">${escapeHtml(name)}</p>
         <p class="station-addr">${escapeHtml(addr)}</p>
+        ${aliasLine}
 
         <div class="station-kv">
           <div class="station-kv-row">

@@ -1218,6 +1218,14 @@ main {
   animation-delay: calc(var(--i, 0) * 18ms);
 }
 
+.station-aliases {
+  margin: 0.15rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
 /* Sau lần vẽ đầu: không animate lại khi RTDB rebuild list (tránh giật). */
 .stations-list.is-settled .station-card,
 #equipment-list.is-settled .station-card {
