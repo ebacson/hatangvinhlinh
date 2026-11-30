@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=143" />
+    <link rel="stylesheet" href="css/app.css?v=144" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -226,6 +226,9 @@
               </label>
               <button type="button" id="equipment-find-btn" class="btn btn-outline stats-export-btn">
                 Tìm thiết bị
+              </button>
+              <button type="button" id="equipment-add-csht-btn" class="btn btn-outline stats-export-btn" hidden>
+                Thêm trạm
               </button>
               <button type="button" id="equipment-export-excel" class="btn btn-outline stats-export-btn">
                 Xuất báo cáo
@@ -533,6 +536,26 @@
           </div>
         </div>
 
+        <div id="detail-equipment-site-create-panel" class="sheet-panel" hidden>
+          <section class="sheet-block">
+            <h3 class="sheet-block-title">Thêm trạm (CSHT)</h3>
+            <p class="muted tiny">Chỉ admin/root. Mã CSHT và tên trạm bắt buộc; mã trạm, tọa độ có thể cập nhật sau.</p>
+            <div class="field-grid">
+              <div class="field field-span">
+                <label for="f-new-ma-csht">Mã CSHT (*)</label>
+                <input id="f-new-ma-csht" type="text" placeholder="VD: CSHT_QTI_00001" maxlength="64" autocomplete="off" />
+              </div>
+              <div class="field field-span">
+                <label for="f-new-ten-tram">Tên trạm (*)</label>
+                <input id="f-new-ten-tram" type="text" placeholder="Tên trạm / site" maxlength="160" autocomplete="off" />
+              </div>
+            </div>
+          </section>
+          <div class="sheet-actions">
+            <button type="button" class="btn sheet-save" id="detail-save-equipment-site">Tạo trạm</button>
+          </div>
+        </div>
+
         <div id="detail-station-panel" class="sheet-panel" hidden>
           <section class="sheet-block">
             <h3 class="sheet-block-title">Thông tin trạm</h3>
@@ -611,6 +634,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=143"></script>
+    <script type="module" src="js/app.js?v=144"></script>
   </body>
 </html>

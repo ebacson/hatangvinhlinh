@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=143';
+} from './config.js?v=144';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=143';
+} from './forecast.js?v=144';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=143';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=143';
+} from './stats.js?v=144';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=144';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=143';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=143';
+} from './equipment.js?v=144';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=144';
 
 
 const app = initializeApp(firebaseConfig);
@@ -783,6 +783,7 @@ function render() {
     !!state.sheetMode &&
     (state.sheetMode === 'equipment' ||
       state.sheetMode === 'equipment-view' ||
+      state.sheetMode === 'equipment-site-create' ||
       state.sheetMode === 'edit' ||
       state.sheetMode === 'lock' ||
       state.sheetMode === 'station' ||
@@ -794,6 +795,8 @@ function render() {
   }
   if (state.tab === 'alerts') renderAlerts();
   if (state.tab === 'equipment') {
+    const addCshtBtn = $('#equipment-add-csht-btn');
+    if (addCshtBtn) addCshtBtn.hidden = !canManageStations();
     if (!sheetOpen || state.sheetMode === 'lock') {
       renderEquipmentList();
       renderEquipmentFind();
@@ -1951,6 +1954,79 @@ function renderEquipmentViewPanel() {
   }
 }
 
+function openCreateEquipmentSiteSheet() {
+  if (!canManageStations()) {
+    toast('Chỉ admin hoặc root được thêm trạm');
+    return;
+  }
+  state.selectedKey = null;
+  state.selectedCsht = null;
+  state.equipmentView = null;
+  state.equipmentFocus = null;
+  equipmentDraft = null;
+  state.sheetMode = 'equipment-site-create';
+  const sheet = $('#detail-sheet');
+  if (sheet) {
+    sheet.dataset.bound = '';
+    sheet.dataset.mode = 'equipment-site-create';
+    sheet.dataset.key = '';
+  }
+  const ma = $('#f-new-ma-csht');
+  const ten = $('#f-new-ten-tram');
+  if (ma) ma.value = '';
+  if (ten) ten.value = '';
+  stopRunHistoryListener();
+  render();
+  setTimeout(() => $('#f-new-ma-csht')?.focus(), 50);
+}
+
+async function createEquipmentSite() {
+  if (!canManageStations()) {
+    toast('Chỉ admin hoặc root được thêm trạm');
+    return;
+  }
+  const cshtRaw = ($('#f-new-ma-csht')?.value || '').trim();
+  const tenTram = ($('#f-new-ten-tram')?.value || '').trim();
+  if (!cshtRaw) {
+    toast('Nhập mã CSHT');
+    $('#f-new-ma-csht')?.focus();
+    return;
+  }
+  if (!tenTram) {
+    toast('Nhập tên trạm');
+    $('#f-new-ten-tram')?.focus();
+    return;
+  }
+  const csht = cshtRaw.toUpperCase().replace(/\s+/g, '_');
+  if (!/^CSHT_/i.test(csht)) {
+    toast('Mã CSHT phải bắt đầu bằng CSHT_ (vd. CSHT_QTI_00001)');
+    $('#f-new-ma-csht')?.focus();
+    return;
+  }
+  if (resolveExistingEquipmentCsht(csht)) {
+    toast('Mã CSHT đã tồn tại');
+    $('#f-new-ma-csht')?.focus();
+    return;
+  }
+  const who = currentUserLabel();
+  try {
+    await set(ref(db, `equipment/${csht}`), {
+      maCsht: csht,
+      tenTram,
+      lastEditedBy: who,
+      lastEditedByUid: state.user.uid,
+      lastEditedAt: serverTimestamp(),
+      source: 'manual',
+    });
+    state.equipmentExpanded = { ...state.equipmentExpanded, [csht]: true };
+    state.tab = 'equipment';
+    toast(`Đã tạo trạm ${tenTram}`);
+    closeDetail();
+  } catch (e) {
+    toast('Tạo trạm thất bại: ' + (e.message || e));
+  }
+}
+
 function renderDetail() {
   const sheet = $('#detail-sheet');
   const backdrop = $('#sheet-backdrop');
@@ -1958,15 +2034,45 @@ function renderDetail() {
   const lockPanel = $('#detail-lock-panel');
   const equipmentPanel = $('#detail-equipment-panel');
   const equipmentViewPanel = $('#detail-equipment-view-panel');
+  const equipmentSiteCreatePanel = $('#detail-equipment-site-create-panel');
   const stationPanel = $('#detail-station-panel');
   const historyPanel = $('#detail-history-panel');
   const isEquipment = state.sheetMode === 'equipment';
   const isEquipmentView = state.sheetMode === 'equipment-view';
+  const isEquipmentSiteCreate = state.sheetMode === 'equipment-site-create';
   const isLockByCsht = state.sheetMode === 'lock' && !state.selectedKey && !!(state.selectedCsht || '').trim();
-  if ((!state.selectedKey && !isEquipment && !isEquipmentView && !isLockByCsht) || !state.sheetMode) {
+  if (
+    (!state.selectedKey && !isEquipment && !isEquipmentView && !isEquipmentSiteCreate && !isLockByCsht) ||
+    !state.sheetMode
+  ) {
     sheet.hidden = true;
     backdrop.hidden = true;
     stopRunHistoryListener();
+    return;
+  }
+  if (isEquipmentSiteCreate) {
+    sheet.hidden = false;
+    backdrop.hidden = false;
+    editPanel.hidden = true;
+    if (lockPanel) lockPanel.hidden = true;
+    if (equipmentPanel) equipmentPanel.hidden = true;
+    if (equipmentViewPanel) equipmentViewPanel.hidden = true;
+    if (equipmentSiteCreatePanel) equipmentSiteCreatePanel.hidden = false;
+    if (stationPanel) stationPanel.hidden = true;
+    historyPanel.hidden = true;
+    sheet.setAttribute('aria-label', 'Thêm trạm CSHT');
+    const badge = $('#detail-mode-badge');
+    if (badge) {
+      badge.textContent = 'Thêm trạm';
+      badge.classList.toggle('is-history', false);
+      badge.classList.toggle('is-lock', false);
+      badge.classList.toggle('is-equipment', true);
+      badge.classList.toggle('is-station', false);
+    }
+    $('#detail-title').textContent = 'Thêm trạm';
+    $('#detail-subtitle').textContent = 'Mã CSHT và tên trạm bắt buộc';
+    sheet.dataset.mode = 'equipment-site-create';
+    sheet.dataset.bound = '1';
     return;
   }
   if (isEquipmentView) {
@@ -1984,6 +2090,7 @@ function renderDetail() {
     if (lockPanel) lockPanel.hidden = true;
     if (equipmentPanel) equipmentPanel.hidden = true;
     if (equipmentViewPanel) equipmentViewPanel.hidden = false;
+    if (equipmentSiteCreatePanel) equipmentSiteCreatePanel.hidden = true;
     if (stationPanel) stationPanel.hidden = true;
     historyPanel.hidden = true;
     sheet.setAttribute('aria-label', 'Chi tiết thiết bị');
@@ -2022,6 +2129,7 @@ function renderDetail() {
     if (lockPanel) lockPanel.hidden = false;
     if (equipmentPanel) equipmentPanel.hidden = true;
     if (equipmentViewPanel) equipmentViewPanel.hidden = true;
+    if (equipmentSiteCreatePanel) equipmentSiteCreatePanel.hidden = true;
     if (stationPanel) stationPanel.hidden = true;
     historyPanel.hidden = true;
     sheet.setAttribute('aria-label', 'Cập nhật mã khóa');
@@ -2062,6 +2170,7 @@ function renderDetail() {
     if (lockPanel) lockPanel.hidden = true;
     if (equipmentPanel) equipmentPanel.hidden = false;
     if (equipmentViewPanel) equipmentViewPanel.hidden = true;
+    if (equipmentSiteCreatePanel) equipmentSiteCreatePanel.hidden = true;
     if (stationPanel) stationPanel.hidden = true;
     historyPanel.hidden = true;
     const draftReinited = ensureEquipmentDraft(csht, sheet);
@@ -2122,6 +2231,7 @@ function renderDetail() {
   if (lockPanel) lockPanel.hidden = !isLock;
   if (equipmentPanel) equipmentPanel.hidden = true;
   if (equipmentViewPanel) equipmentViewPanel.hidden = true;
+  if (equipmentSiteCreatePanel) equipmentSiteCreatePanel.hidden = true;
   if (stationPanel) stationPanel.hidden = !isStation;
   historyPanel.hidden = !isHistory;
   sheet.setAttribute(
@@ -4107,6 +4217,24 @@ function bindEvents() {
     state.equipmentFindOpen = !state.equipmentFindOpen;
     render();
     if (state.equipmentFindOpen) $('#equipment-find-input')?.focus();
+  });
+  $('#equipment-add-csht-btn')?.addEventListener('click', () => {
+    openCreateEquipmentSiteSheet();
+  });
+  $('#detail-save-equipment-site')?.addEventListener('click', () => {
+    createEquipmentSite();
+  });
+  $('#f-new-ma-csht')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('#f-new-ten-tram')?.focus();
+    }
+  });
+  $('#f-new-ten-tram')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      createEquipmentSite();
+    }
   });
   $('#equipment-kho-search')?.addEventListener('input', (e) => {
     state.equipmentKhoQuery = e.target.value;
