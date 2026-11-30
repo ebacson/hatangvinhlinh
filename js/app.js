@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=142';
+} from './config.js?v=143';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=142';
+} from './forecast.js?v=143';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=142';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=142';
+} from './stats.js?v=143';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=143';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=142';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=142';
+} from './equipment.js?v=143';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=143';
 
 
 const app = initializeApp(firebaseConfig);
@@ -2505,6 +2505,18 @@ function equipmentSiteByCsht(csht) {
   return state.equipmentByCsht[key] || null;
 }
 
+/** Chỉ nhận CSHT đã có trên RTDB equipment (không tạo mới khi điều chuyển). */
+function resolveExistingEquipmentCsht(raw) {
+  const key = String(raw || '').trim();
+  if (!key) return null;
+  if (state.equipmentByCsht?.[key]) return key;
+  const upper = key.toUpperCase();
+  for (const k of Object.keys(state.equipmentByCsht || {})) {
+    if (String(k).toUpperCase() === upper) return k;
+  }
+  return null;
+}
+
 /** Meta CSHT khi update nhánh thiết bị — chỉ ghi field đang có giá trị (tránh xóa tenTram/maTram bằng null). */
 function equipmentSiteMetaPatch(csht, site, who) {
   const key = String(csht || '').trim();
@@ -3818,14 +3830,14 @@ async function deleteKhoDevice(khoId) {
 
 async function restoreKhoDevice(khoId, targetCsht) {
   const id = String(khoId || '').trim();
-  const csht = String(targetCsht || '').trim();
   const row = state.equipmentKho?.[id];
   if (!id || !row || row.status === 'restored') {
     toast('Không tìm thấy thiết bị trong Kho');
     return;
   }
+  const csht = resolveExistingEquipmentCsht(targetCsht);
   if (!csht) {
-    toast('Thiếu mã CSHT để điều chuyển');
+    toast('Mã CSHT không tồn tại — chỉ điều chuyển về CSHT đã có');
     return;
   }
   const typeId = row.typeId;
@@ -3835,7 +3847,11 @@ async function restoreKhoDevice(khoId, targetCsht) {
     return;
   }
   const who = currentUserLabel();
-  const site = equipmentSiteByCsht(csht) || { maCsht: csht };
+  const site = equipmentSiteByCsht(csht);
+  if (!site) {
+    toast('Mã CSHT không tồn tại — chỉ điều chuyển về CSHT đã có');
+    return;
+  }
   let device = sanitizeEquipmentDevice(typeDef, ensureEquipmentDeviceId(row.device || {}));
   device = appendEquipmentHistory(device, {
     at: Date.now(),
@@ -4105,14 +4121,16 @@ function bindEvents() {
     const btn = e.target.closest('[data-action="kho-restore"][data-kho-id]');
     if (!btn) return;
     const khoId = btn.dataset.khoId;
-    const entered = prompt('Nhập mã CSHT để điều chuyển (vd. CSHT_QTI_00001):', '');
+    const entered = prompt('Nhập mã CSHT đã có để điều chuyển (vd. CSHT_QTI_00001):', '');
     if (entered == null) return;
-    const csht = String(entered || '').trim();
+    const csht = resolveExistingEquipmentCsht(entered);
     if (!csht) {
-      toast('Cần nhập mã CSHT để điều chuyển');
+      toast('Mã CSHT không tồn tại — chỉ điều chuyển về CSHT đã có');
       return;
     }
-    if (!confirm(`Điều chuyển thiết bị về ${csht}?`)) return;
+    const site = equipmentSiteByCsht(csht);
+    const label = formatMaTram(site?.maTram) || csht;
+    if (!confirm(`Điều chuyển thiết bị về ${label}?`)) return;
     restoreKhoDevice(khoId, csht);
   });
   $('#equipment-find-input')?.addEventListener('input', (e) => {
