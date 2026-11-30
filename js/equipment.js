@@ -1,5 +1,5 @@
 /** Quản lý thiết bị trạm — root RTDB `equipment/{CSHT_…}` (chủng loại + thông số KT). */
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=132';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=133';
 
 const BASE = '/hatangvinhlinh';
 
@@ -81,7 +81,7 @@ const TYPE_IDS = new Set(equipmentTypes().map((t) => t.id));
 export async function loadEquipmentCatalog() {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=132`)
+    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=133`)
       .then((r) => {
         if (!r.ok) throw new Error('Không tải được file thiết bị');
         return r.json();
@@ -416,6 +416,51 @@ export function diffRemovedEquipmentDevices(prevList, nextList) {
     removed.push({ device: d, index: i });
   }
   return removed;
+}
+
+/**
+ * Gộp danh sách khi đang Thêm TB: giữ thiết bị cũ trên CSHT nếu draft thiếu,
+ * chỉ thêm các máy mới (không khớp id/serial với prev).
+ */
+export function mergeEquipmentPrevWithDraft(prevList, nextList, typeDef) {
+  const prev = Array.isArray(prevList) ? prevList : [];
+  const next = Array.isArray(nextList) ? nextList : [];
+  const usedNext = new Set();
+  const out = [];
+
+  for (let i = 0; i < prev.length; i++) {
+    const p = prev[i];
+    if (!p || typeof p !== 'object') continue;
+    if (!countEquipmentDataFields(p) && !p.deviceId) continue;
+    const pk = equipmentDeviceMatchKeys(p);
+    let match = -1;
+    for (let j = 0; j < next.length; j++) {
+      if (usedNext.has(j)) continue;
+      const nk = equipmentDeviceMatchKeys(next[j]);
+      if (pk.length && nk.some((k) => pk.includes(k))) {
+        match = j;
+        break;
+      }
+    }
+    if (match < 0 && !pk.length && i < next.length && !usedNext.has(i) && countEquipmentDataFields(next[i])) {
+      match = i;
+    }
+    if (match >= 0) {
+      usedNext.add(match);
+      out.push(next[match]);
+    } else {
+      out.push(
+        typeDef ? sanitizeEquipmentDevice(typeDef, ensureEquipmentDeviceId(p)) : ensureEquipmentDeviceId(p)
+      );
+    }
+  }
+
+  for (let j = 0; j < next.length; j++) {
+    if (usedNext.has(j)) continue;
+    if (!countEquipmentDataFields(next[j]) && !next[j]?.deviceId) continue;
+    out.push(next[j]);
+  }
+  return out;
 }
 
 export function equipmentKhoSnippet(typeDef, device) {

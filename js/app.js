@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=132';
+} from './config.js?v=133';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=132';
+} from './forecast.js?v=133';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=132';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=132';
+} from './stats.js?v=133';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=133';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -73,10 +73,11 @@ import {
   appendEquipmentHistory,
   sanitizeEquipmentDevice,
   diffRemovedEquipmentDevices,
+  mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=132';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=132';
+} from './equipment.js?v=133';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=133';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3001,10 +3002,16 @@ function captureEquipmentFormIntoDraft() {
   }
   const list = equipmentDraft.byType[equipmentDraft.typeId] || [];
   while (list.length <= equipmentDraft.index) list.push({});
+  const prev = list[equipmentDraft.index] || {};
   // Không thay bản nháp đã có bằng object rỗng (mất thiết bị cũ).
-  if (!countEquipmentDataFields(vals) && countEquipmentDataFields(list[equipmentDraft.index])) {
+  if (!countEquipmentDataFields(vals) && countEquipmentDataFields(prev)) {
     return;
   }
+  // Giữ deviceId/history — form không có các field này, tránh mất khi capture.
+  if (prev.deviceId && !vals.deviceId) vals.deviceId = prev.deviceId;
+  if (prev.history && !vals.history) vals.history = prev.history;
+  if (prev.lastEditedBy && !vals.lastEditedBy) vals.lastEditedBy = prev.lastEditedBy;
+  if (prev.lastEditedAt != null && vals.lastEditedAt == null) vals.lastEditedAt = prev.lastEditedAt;
   list[equipmentDraft.index] = vals;
   equipmentDraft.byType[equipmentDraft.typeId] = list;
 }
@@ -3560,7 +3567,7 @@ async function saveEquipment() {
       .toUpperCase();
     if (sn) prevByKey.set(`sn:${sn}`, d);
   }
-  const devices = (equipmentDraft.byType[typeId] || [])
+  const draftDevices = (equipmentDraft.byType[typeId] || [])
     .map((raw, index) => {
       let d = typeId === 'binh_acquy' ? applyBinhAcquyInferredFields(raw) : raw;
       // Giữ deviceId cũ (theo serial/vị trí) trước khi gán id mới — tránh hiểu nhầm thu hồi.
@@ -3589,6 +3596,15 @@ async function saveEquipment() {
       return d;
     })
     .filter(Boolean);
+
+  // Đang Thêm: gộp với máy đã có trên CSHT — không làm mất / “thu hồi” nhầm máy cũ.
+  const isAddMode = equipmentDraft.mode === 'add';
+  let devices = isAddMode
+    ? mergeEquipmentPrevWithDraft(prevList, draftDevices, typeDef).map((d, index) =>
+        sanitizeEquipmentDevice(typeDef, reuseOrAssignEquipmentDeviceId(d, prevList, index))
+      )
+    : draftDevices;
+
   const serialHit = findEquipmentSerialConflict(
     typeDef,
     devices,
@@ -3598,9 +3614,14 @@ async function saveEquipment() {
     toast(equipmentSerialConflictMessage(typeDef, serialHit));
     return;
   }
-  const removed = diffRemovedEquipmentDevices(prevList, devices);
+
+  const pending = equipmentDraft.pendingKhoReasons || {};
+  const hasPendingThuHoi = Object.keys(pending).some((k) => String(pending[k] || '').trim());
+  // Thêm TB: chỉ thu hồi khi user đã bấm Thu hồi (có lý do pending).
+  let removed =
+    isAddMode && !hasPendingThuHoi ? [] : diffRemovedEquipmentDevices(prevList, devices);
+
   if (removed.length) {
-    const pending = equipmentDraft.pendingKhoReasons || {};
     const withReasons = [];
     for (const item of removed) {
       const d = item.device || {};
@@ -3624,8 +3645,7 @@ async function saveEquipment() {
     ) {
       return;
     }
-    removed.length = 0;
-    removed.push(...withReasons);
+    removed = withReasons;
   }
   const payload = equipmentPayload(devices, who, state.user.uid, 'manual');
   try {
