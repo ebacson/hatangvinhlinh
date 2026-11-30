@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=136" />
+    <link rel="stylesheet" href="css/app.css?v=137" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -229,9 +229,6 @@
               </button>
               <button type="button" id="equipment-export-excel" class="btn btn-outline stats-export-btn">
                 Xuất báo cáo
-              </button>
-              <button type="button" id="equipment-sync-mayno" class="btn btn-outline stats-export-btn" hidden>
-                Đồng bộ Máy nổ
               </button>
               <div id="equipment-summary" class="stations-summary" hidden></div>
             </div>
@@ -520,6 +517,22 @@
           </div>
         </div>
 
+        <div id="detail-equipment-view-panel" class="sheet-panel" hidden>
+          <section class="sheet-block">
+            <h3 class="sheet-block-title">Thông tin thiết bị</h3>
+            <p class="muted tiny" id="eq-view-location"></p>
+            <div id="eq-view-fields" class="eq-view-fields"></div>
+          </section>
+          <section class="sheet-block">
+            <h3 class="sheet-block-title">Lịch sử</h3>
+            <ul id="eq-view-history" class="eq-view-history"></ul>
+          </section>
+          <div class="sheet-actions sheet-actions-split">
+            <button type="button" class="btn-outline" id="eq-view-edit">Sửa thiết bị</button>
+            <button type="button" class="btn sheet-save" id="eq-view-close">Đóng</button>
+          </div>
+        </div>
+
         <div id="detail-station-panel" class="sheet-panel" hidden>
           <section class="sheet-block">
             <h3 class="sheet-block-title">Thông tin trạm</h3>
@@ -598,6 +611,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=136"></script>
+    <script type="module" src="js/app.js?v=137"></script>
   </body>
 </html>
