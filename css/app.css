@@ -841,21 +841,10 @@ main {
   font-size: 0.86rem;
 }
 
-#equipment-kho-btn.is-active {
-  background: var(--accent-soft, #e8f2fb);
-  border-color: var(--accent, #1a6fb5);
-  color: var(--accent, #1a6fb5);
-}
-
-.equipment-kho {
-  margin-top: 0.75rem;
-  display: grid;
-  gap: 0.5rem;
-}
-
 .equipment-kho-list {
   display: grid;
   gap: 0.65rem;
+  padding: 0 0 1rem;
 }
 
 .equipment-kho-card {
@@ -1666,7 +1655,7 @@ main {
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.62rem;
   color: var(--muted);
   display: flex;
   flex-direction: column;
@@ -1674,6 +1663,7 @@ main {
   justify-content: center;
   gap: 2px;
   cursor: pointer;
+  padding: 0 2px;
 }
 
 .nav-btn[hidden] {

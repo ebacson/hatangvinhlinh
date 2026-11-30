@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=135';
+} from './config.js?v=136';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=135';
+} from './forecast.js?v=136';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=135';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=135';
+} from './stats.js?v=136';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=136';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -76,8 +76,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=135';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=135';
+} from './equipment.js?v=136';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=136';
 
 
 const app = initializeApp(firebaseConfig);
@@ -116,8 +116,6 @@ const state = {
   equipmentFindQuery: '',
   /** Map id → bản ghi Kho thiết bị */
   equipmentKho: {},
-  /** Xem danh sách Kho thay vì CSHT */
-  equipmentKhoOpen: false,
   equipmentKhoQuery: '',
   /** 'all' | 'nearest' */
   equipmentGeoFilter: 'all',
@@ -592,12 +590,10 @@ function render() {
   if (state.tab === 'stations') renderStations();
   if (state.tab === 'alerts') renderAlerts();
   if (state.tab === 'equipment') {
-    renderEquipmentKho();
-    if (!state.equipmentKhoOpen) {
-      renderEquipmentList();
-      renderEquipmentFind();
-    }
+    renderEquipmentList();
+    renderEquipmentFind();
   }
+  if (state.tab === 'kho') renderEquipmentKho();
   if (state.tab === 'stats' && canViewStats()) renderStats();
   if (state.tab === 'settings') renderSettings();
   renderDetail();
@@ -2633,22 +2629,6 @@ function canDeleteFromKho() {
 }
 
 function renderEquipmentKho() {
-  const panel = $('#equipment-kho');
-  const btn = $('#equipment-kho-btn');
-  const listEl = $('#equipment-list');
-  const empty = $('#equipment-empty');
-  const findPanel = $('#equipment-find');
-  if (btn) {
-    btn.hidden = false;
-    btn.classList.toggle('is-active', !!state.equipmentKhoOpen);
-  }
-  if (panel) panel.hidden = !state.equipmentKhoOpen;
-  if (!state.equipmentKhoOpen) return;
-  if (findPanel) findPanel.hidden = true;
-  state.equipmentFindOpen = false;
-  $('#equipment-find-btn')?.classList.remove('is-active');
-  if (listEl) listEl.innerHTML = '';
-  if (empty) empty.hidden = true;
   const input = $('#equipment-kho-search');
   if (input && document.activeElement !== input && input.value !== state.equipmentKhoQuery) {
     input.value = state.equipmentKhoQuery;
@@ -2656,16 +2636,18 @@ function renderEquipmentKho() {
   const rows = filteredKhoItems();
   const summary = $('#equipment-kho-summary');
   if (summary) {
-    summary.textContent = rows.length
-      ? `${rows.length} thiết bị trong Kho`
-      : 'Kho trống — thiết bị thu hồi khỏi CSHT sẽ nằm ở đây.';
+    summary.hidden = false;
+    summary.textContent = rows.length ? `${rows.length} thiết bị trong Kho` : '0 thiết bị';
   }
+  const empty = $('#equipment-kho-empty');
   const root = $('#equipment-kho-list');
   if (!root) return;
   if (!rows.length) {
-    root.innerHTML = `<p class="muted tiny">Không có thiết bị đang nằm Kho.</p>`;
+    root.innerHTML = '';
+    if (empty) empty.hidden = false;
     return;
   }
+  if (empty) empty.hidden = true;
   const canDelete = canDeleteFromKho();
   root.innerHTML = rows
     .map((r) => {
@@ -2730,8 +2712,8 @@ function renderEquipmentFind() {
   const btn = $('#equipment-find-btn');
   if (btn) btn.classList.toggle('is-active', !!state.equipmentFindOpen);
   if (!panel) return;
-  panel.hidden = !state.equipmentFindOpen || !!state.equipmentKhoOpen;
-  if (!state.equipmentFindOpen || state.equipmentKhoOpen) return;
+  panel.hidden = !state.equipmentFindOpen;
+  if (!state.equipmentFindOpen) return;
   const input = $('#equipment-find-input');
   if (input && document.activeElement !== input && input.value !== state.equipmentFindQuery) {
     input.value = state.equipmentFindQuery;
@@ -2776,16 +2758,6 @@ function renderEquipmentList() {
   const empty = $('#equipment-empty');
   const summary = $('#equipment-summary');
   if (!root || !empty) return;
-  if (state.equipmentKhoOpen) {
-    root.innerHTML = '';
-    empty.hidden = true;
-    if (summary) {
-      const n = filteredKhoItems().length;
-      summary.hidden = false;
-      summary.textContent = `${n} trong Kho`;
-    }
-    return;
-  }
   const syncBtn = $('#equipment-sync-mayno');
   if (syncBtn) syncBtn.hidden = !isRootUser();
   syncEquipmentGeoFilterControl();
@@ -3537,7 +3509,6 @@ async function restoreKhoDevice(khoId, targetCsht) {
       history: device.history || {},
     });
     toast(`Đã điều chuyển ${typeDef.title} → ${formatMaTram(site.maTram) || csht}`);
-    state.equipmentKhoOpen = false;
     state.equipmentExpanded = { ...state.equipmentExpanded, [csht]: true };
     render();
   } catch (e) {
@@ -3747,16 +3718,9 @@ function bindEvents() {
     renderEquipmentList();
   });
   $('#equipment-find-btn')?.addEventListener('click', () => {
-    state.equipmentKhoOpen = false;
     state.equipmentFindOpen = !state.equipmentFindOpen;
     render();
     if (state.equipmentFindOpen) $('#equipment-find-input')?.focus();
-  });
-  $('#equipment-kho-btn')?.addEventListener('click', () => {
-    state.equipmentKhoOpen = !state.equipmentKhoOpen;
-    if (state.equipmentKhoOpen) state.equipmentFindOpen = false;
-    render();
-    if (state.equipmentKhoOpen) $('#equipment-kho-search')?.focus();
   });
   $('#equipment-kho-search')?.addEventListener('input', (e) => {
     state.equipmentKhoQuery = e.target.value;
