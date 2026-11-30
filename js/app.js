@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=134';
+} from './config.js?v=135';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=134';
+} from './forecast.js?v=135';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=134';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=134';
+} from './stats.js?v=135';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=135';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -76,8 +76,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=134';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=134';
+} from './equipment.js?v=135';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=135';
 
 
 const app = initializeApp(firebaseConfig);
@@ -1699,7 +1699,7 @@ function renderDetail() {
     if (equipmentPanel) equipmentPanel.hidden = false;
     if (stationPanel) stationPanel.hidden = true;
     historyPanel.hidden = true;
-    ensureEquipmentDraft(csht, sheet);
+    const draftReinited = ensureEquipmentDraft(csht, sheet);
     const isAdd = equipmentDraft?.mode === 'add';
     sheet.setAttribute('aria-label', isAdd ? 'Thêm thiết bị' : 'Sửa thiết bị');
     const badge = $('#detail-mode-badge');
@@ -1732,9 +1732,10 @@ function renderDetail() {
     if (saveBtn) saveBtn.textContent = isAdd ? 'Lưu thiết bị mới' : 'Lưu thay đổi';
     // Đang quét mã: không rebuild form (tránh mất giá trị / ô input bị detach).
     if (isQrScannerOpen()) return;
-    // Giữ nội dung đang gõ khi RTDB tick → render lại.
-    captureEquipmentFormIntoDraft();
-    renderEquipmentEditor(csht, false);
+    // Chỉ giữ nội dung đang gõ khi RTDB tick cùng draft — không capture DOM trạm cũ
+    // sau khi vừa init draft trạm mới (tránh dính thông số tủ nguồn / máy nắn…).
+    if (!draftReinited) captureEquipmentFormIntoDraft();
+    renderEquipmentEditor(csht, draftReinited);
     return;
   }
   const s = state.stations.find((x) => x.stationKey === state.selectedKey);
@@ -2913,6 +2914,7 @@ function openEquipmentSheet(maCsht, typeId = null, index = 0, opts = {}) {
   });
 }
 
+/** @returns {boolean} true nếu vừa tạo lại draft (đổi CSHT / mở lại sheet). */
 function ensureEquipmentDraft(csht, sheet) {
   const key = String(csht || '').trim();
   const focus = state.equipmentFocus || {};
@@ -2930,7 +2932,7 @@ function ensureEquipmentDraft(csht, sheet) {
     sheet.dataset.key !== key ||
     sheet.dataset.mode !== 'equipment' ||
     wantsRetarget;
-  if (!needsInit) return;
+  if (!needsInit) return false;
   const byType = {};
   const existingMap = equipmentDevicesByCsht(key);
   for (const t of equipmentTypes()) {
@@ -2981,10 +2983,12 @@ function ensureEquipmentDraft(csht, sheet) {
   sheet.dataset.key = key;
   sheet.dataset.mode = 'equipment';
   sheet.dataset.bound = '1';
+  // Chặn capture form cũ (DOM trạm trước) ghi đè draft mới.
   const fields = $('#eq-fields');
-  if (fields) fields.dataset.stamp = '';
+  if (fields) fields.dataset.stamp = `__init__|${key}`;
   const kindSel = $('#eq-kind-from');
   if (kindSel) kindSel.value = '';
+  return true;
 }
 
 function captureEquipmentFormIntoDraft() {
@@ -2993,9 +2997,10 @@ function captureEquipmentFormIntoDraft() {
   if (!typeDef) return;
   const root = $('#eq-fields');
   if (!root) return;
-  // Tránh ghi đè nhầm khi DOM form chưa khớp thiết bị đang chọn (sau Thêm / đổi #).
+  // Tránh ghi đè nhầm khi DOM form chưa khớp thiết bị đang chọn (sau Thêm / đổi CSHT / đổi #).
   const expected = `${equipmentDraft.maCsht}|${equipmentDraft.typeId}|${equipmentDraft.index}`;
-  if (root.dataset.stamp && root.dataset.stamp !== expected) return;
+  const stamp = root.dataset.stamp || '';
+  if (!stamp || stamp !== expected) return;
   let vals = readEquipmentFormValues(typeDef, root);
   if (equipmentDraft.typeId === 'binh_acquy') {
     vals = applyBinhAcquyInferredFields(vals);
