@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=145';
+} from './config.js?v=146';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=145';
+} from './forecast.js?v=146';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=145';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=145';
+} from './stats.js?v=146';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=146';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=145';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=145';
+} from './equipment.js?v=146';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=146';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3930,16 +3930,6 @@ async function moveDevicesToKho({ typeId, items, site, csht, who, uid, note, rea
     if (!countEquipmentDataFields(device) && !device.deviceId) continue;
     device = ensureEquipmentDeviceId(device);
     const itemReason = String(item.reason || reasonText || '').trim();
-    if (device.lastEditedBy || device.lastEditedAt) {
-      device = appendEquipmentHistory(device, {
-        at: Number(device.lastEditedAt) || Date.now(),
-        by: device.lastEditedBy || who,
-        action: 'recorded',
-        csht,
-        maTram: site?.maTram || null,
-        note: 'Trạng thái trước khi vào Kho',
-      });
-    }
     device = appendEquipmentHistory(device, {
       at: Date.now(),
       by: who,
