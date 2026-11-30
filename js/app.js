@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=141';
+} from './config.js?v=142';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=141';
+} from './forecast.js?v=142';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=141';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=141';
+} from './stats.js?v=142';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=142';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=141';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=141';
+} from './equipment.js?v=142';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=142';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3024,7 +3024,7 @@ function renderEquipmentKho() {
       const typeDef = equipmentTypeById(r.typeId);
       const title = typeDef?.title || r.typeId || 'Thiết bị';
       const snippet = equipmentKhoSnippet(typeDef, r.device);
-      const from = [formatMaTram(r.fromMaTram), r.fromCsht, r.fromTenTram].filter(Boolean).join(' · ');
+      const from = [formatMaTram(r.fromMaTram), r.fromTenTram].filter(Boolean).join(' · ');
       const when = r.removedAt ? formatMillis(Number(r.removedAt)) : '—';
       const reason = String(r.removeReason || '').trim();
       const hist = sortEquipmentHistoryEntries(r.history || r.device?.history)
@@ -3047,7 +3047,6 @@ function renderEquipmentKho() {
           )}${h.note ? ` — ${escapeHtml(h.note)}` : ''}</li>`;
         })
         .join('');
-      const defaultCsht = escapeAttr(r.fromCsht || '');
       const deleteBtn = canDelete
         ? `<button type="button" class="btn-text danger" data-action="kho-delete" data-kho-id="${escapeAttr(
             r.id
@@ -3056,7 +3055,7 @@ function renderEquipmentKho() {
       return `<article class="equipment-kho-card" data-kho-id="${escapeAttr(r.id)}">
         <strong>${escapeHtml(title)}</strong>
         <div class="kho-meta">${escapeHtml(snippet)}</div>
-        <div class="kho-meta">Từ: ${escapeHtml(from || '—')} · ${escapeHtml(when)} · ${escapeHtml(
+        <div class="kho-meta">${escapeHtml(from || 'Thu hồi')} · ${escapeHtml(when)} · ${escapeHtml(
           r.removedBy || '—'
         )}</div>
         ${
@@ -3066,7 +3065,6 @@ function renderEquipmentKho() {
         }
         ${hist ? `<ul class="kho-history">${hist}</ul>` : `<p class="kho-meta">Chưa có lịch sử chi tiết</p>`}
         <div class="kho-actions">
-          <input class="search kho-restore-csht" type="text" value="${defaultCsht}" placeholder="CSHT điều chuyển" maxlength="40" aria-label="CSHT điều chuyển" />
           <button type="button" class="btn-outline station-action-btn" data-action="kho-restore" data-kho-id="${escapeAttr(
             r.id
           )}">Điều chuyển</button>
@@ -4106,15 +4104,12 @@ function bindEvents() {
     }
     const btn = e.target.closest('[data-action="kho-restore"][data-kho-id]');
     if (!btn) return;
-    // Không dùng closest('[data-kho-id]') — chính nút cũng có attr này nên không thấy ô CSHT.
-    const card = btn.closest('.equipment-kho-card');
-    const cshtInput = card?.querySelector('.kho-restore-csht');
     const khoId = btn.dataset.khoId;
-    const row = state.equipmentKho?.[khoId];
-    const csht = String(cshtInput?.value || row?.fromCsht || '').trim();
+    const entered = prompt('Nhập mã CSHT để điều chuyển (vd. CSHT_QTI_00001):', '');
+    if (entered == null) return;
+    const csht = String(entered || '').trim();
     if (!csht) {
-      toast('Nhập mã CSHT để điều chuyển');
-      cshtInput?.focus();
+      toast('Cần nhập mã CSHT để điều chuyển');
       return;
     }
     if (!confirm(`Điều chuyển thiết bị về ${csht}?`)) return;
