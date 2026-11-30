@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=139';
+} from './config.js?v=140';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=139';
+} from './forecast.js?v=140';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=139';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=139';
+} from './stats.js?v=140';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=140';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=139';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=139';
+} from './equipment.js?v=140';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=140';
 
 
 const app = initializeApp(firebaseConfig);
@@ -368,12 +368,12 @@ function stationFuelMergeScore(s) {
   if (p.tankCapacityLiters != null) score += 5;
   if (String(p.generatorName || '').trim()) score += 2;
   if (s?.mayNoLastAlertType === 'SC') score += 20;
-  if (normalizeAlertSource(s?.deviceStatus?.MAY_NO_EAS?.lastSource) === 'fms') score += 8;
+  // Ưu tiên bản ghi mới hơn (FMS đã dừng — không cộng điểm theo lastSource).
   const seen =
     toNum(s?.deviceStatus?.MAY_NO_EAS?.lastSeenAt) ||
     toNum(s?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) ||
     0;
-  score += Math.min(seen / 1e13, 2);
+  score += Math.min(seen / 1e12, 15);
   return score;
 }
 
@@ -399,7 +399,7 @@ function pickBestMayNoMember(members) {
   return best;
 }
 
-/** Gộp các node RTDB cùng CSHT / mã trạm (vd. SL-… FMS + UL-… SMS). */
+/** Gộp các node RTDB cùng CSHT / mã trạm (vd. SL-… + UL-…). */
 function mergeGeneratorStationGroups(rawList) {
   const buckets = new Map();
   for (const s of rawList) {
@@ -414,9 +414,6 @@ function mergeGeneratorStationGroups(rawList) {
     const mayNoMember = pickBestMayNoMember(members);
     const aliases = [
       ...new Set(members.map((m) => String(m.profile?.maTram || m.stationKey || '').trim()).filter(Boolean)),
-    ];
-    const sources = [
-      ...new Set(members.map((m) => normalizeAlertSource(m?.deviceStatus?.MAY_NO_EAS?.lastSource))),
     ];
     const displayMaTram =
       coreMaTram(primary.profile?.maTram || primary.stationKey) ||
@@ -439,7 +436,6 @@ function mergeGeneratorStationGroups(rawList) {
       displayMaTram,
       groupMembers: members.map((m) => m.stationKey),
       groupAliases: aliases,
-      groupSources: sources,
     });
   }
   return out;
@@ -484,17 +480,16 @@ function filteredStations() {
 
 function normalizeAlertSource(raw) {
   const s = String(raw || '').trim().toLowerCase();
-  if (s === 'fms_crawl' || s === 'fms' || s === 'service') return 'fms';
+  // FMS service đã dừng — không còn phân loại FMS trên UI (kể cả lastSource cũ trong RTDB).
+  if (s === 'fms_crawl' || s === 'fms' || s === 'service') return 'sms';
   if (s === 'sms') return 'sms';
   // Android cũ không ghi lastSource → coi như SMS
   return 'sms';
 }
 
-function alertSourceBadge(source) {
-  if (source === 'fms') {
-    return '<span class="badge badge-source badge-source-fms" title="Đẩy từ FMS service">FMS</span>';
-  }
-  return '<span class="badge badge-source badge-source-sms" title="Đẩy từ SMS Ghunter">SMS</span>';
+function alertSourceBadge(_source) {
+  // Không hiện badge nguồn (FMS đã dừng; SMS là mặc định).
+  return '';
 }
 
 function activeAlerts(deviceTypes) {
@@ -528,12 +523,8 @@ function activeAlerts(deviceTypes) {
         best.set(groupKey, row);
         continue;
       }
-      // Ưu tiên FMS, rồi SC mới hơn — tránh 2 thẻ cùng trạm (SL/UL).
-      if (prev.source !== 'fms' && row.source === 'fms') {
-        best.set(groupKey, row);
-      } else if (prev.source === row.source && row.alertAt > prev.alertAt) {
-        best.set(groupKey, row);
-      }
+      // Cùng trạm (SL/UL): giữ bản SC mới hơn.
+      if (row.alertAt > prev.alertAt) best.set(groupKey, row);
     }
   }
   return [...best.values()].sort((a, b) => a.maTram.localeCompare(b.maTram, 'vi'));
@@ -1308,16 +1299,11 @@ function renderStations() {
       const genLabel = generator || 'chưa đặt tên';
       const active = s.mayNoLastAlertType === 'SC';
       const multi = (s.groupMembers || []).length > 1;
-      const sourceBadges = (s.groupSources || [])
-        .map((src) => alertSourceBadge(src))
-        .join('');
       const aliasLine = multi
         ? `<p class="station-aliases muted tiny">Gộp ${escapeHtml(
             (s.groupAliases || []).join(' · ')
-          )} ${sourceBadges}</p>`
-        : sourceBadges
-          ? `<p class="station-aliases muted tiny">${sourceBadges}</p>`
-          : '';
+          )}</p>`
+        : '';
       const historyBtn = canManageRunHistory()
         ? `<button type="button" class="btn station-action-btn" data-action="history" data-key="${escapeAttr(
             s.stationKey
@@ -1430,7 +1416,6 @@ function renderAlerts() {
       const typeBadge = typeLabel
         ? `<span class="badge badge-device">${escapeHtml(typeLabel)}</span>`
         : '';
-      const sourceBadge = alertSourceBadge(a.source);
       const fuelLine =
         !cfg.showFuel
           ? ''
@@ -1451,7 +1436,6 @@ function renderAlerts() {
               cause: a.alarmCause || '',
               detail: a.alarmDetail || '',
               title: `${a.maTram} · ${a.tenTram}`,
-              source: a.source === 'fms' ? 'FMS' : 'SMS',
             })
           )}">Chi tiết</button>`
         : '';
@@ -1464,10 +1448,9 @@ function renderAlerts() {
         detailBtn || dismissBtn
           ? `<div class="row-actions">${detailBtn}${dismissBtn}</div>`
           : '';
-      return `<article class="card alert-card ${warn ? 'is-warn' : ''} source-${a.source}">
+      return `<article class="card alert-card ${warn ? 'is-warn' : ''}">
         <div class="card-title-row">
           <h3>${escapeHtml(a.maTram)} · ${escapeHtml(a.tenTram)}</h3>
-          ${sourceBadge}
           ${typeBadge}
           ${warnBtn}
         </div>
