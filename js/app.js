@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=137';
+} from './config.js?v=138';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,15 +37,15 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=137';
+} from './forecast.js?v=138';
 import {
   extractMayNoRuns,
   computeStats,
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=137';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=137';
+} from './stats.js?v=138';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=138';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -76,8 +76,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=137';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=137';
+} from './equipment.js?v=138';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=138';
 
 
 const app = initializeApp(firebaseConfig);
@@ -86,6 +86,11 @@ const app = initializeApp(firebaseConfig);
 let equipmentDraft = null;
 /** Bỏ qua sự kiện change khi đổ lại #eq-kind-from bằng code. */
 let eqKindSelectSilent = false;
+/** Gom nhiều RTDB snapshot → 1 lần render (tránh giật khi stations/equipment cập nhật liên tiếp). */
+let renderRaf = 0;
+let renderTimer = 0;
+/** Cache runs theo fingerprint events — tránh parse lại khi chỉ đổi deviceStatus. */
+const mayNoRunsCache = new Map();
 // Persist session (IndexedDB → localStorage) so PWA/standalone không mất đăng nhập mỗi lần mở.
 let auth;
 try {
@@ -256,6 +261,27 @@ function currentUserLabel() {
   );
 }
 
+function eventsRunsFingerprint(events) {
+  if (!events || typeof events !== 'object') return '0';
+  const keys = Object.keys(events);
+  let max = 0;
+  for (const k of keys) {
+    const ev = events[k];
+    const t = toNum(ev?.receivedAt) || toNum(ev?.at) || 0;
+    if (t > max) max = t;
+  }
+  return `${keys.length}:${max}`;
+}
+
+function cachedMayNoRuns(stationKey, events) {
+  const fp = eventsRunsFingerprint(events);
+  const prev = mayNoRunsCache.get(stationKey);
+  if (prev && prev.fp === fp) return prev.runs;
+  const runs = extractMayNoRuns(events || {});
+  mayNoRunsCache.set(stationKey, { fp, runs });
+  return runs;
+}
+
 function parseStation(key, raw) {
   const profile = raw.profile || {};
   const stats = raw.stats || {};
@@ -290,8 +316,30 @@ function parseStation(key, raw) {
     mayNoScAtMillis: toNum(mayNo.scAtMillis),
     deviceStatus: raw.deviceStatus || {},
     equipment: {},
-    runs: extractMayNoRuns(raw.events || {}),
+    runs: cachedMayNoRuns(key, raw.events || {}),
   };
+}
+
+/** Gọi từ listener RTDB — gom snapshot liên tiếp thành 1 lần vẽ. */
+function scheduleRender() {
+  if (renderRaf || renderTimer) return;
+  renderTimer = window.setTimeout(() => {
+    renderTimer = 0;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      render();
+    });
+  }, 48);
+}
+
+function withPreservedScroll(el, update) {
+  if (!el) {
+    update();
+    return;
+  }
+  const top = el.scrollTop;
+  update();
+  el.scrollTop = top;
 }
 
 function generatorStations() {
@@ -589,11 +637,27 @@ function render() {
     p.hidden = p.dataset.panel !== state.tab;
   });
 
-  if (state.tab === 'stations') renderStations();
+  const sheetOpen =
+    !!state.sheetMode &&
+    (state.sheetMode === 'equipment' ||
+      state.sheetMode === 'equipment-view' ||
+      state.sheetMode === 'edit' ||
+      state.sheetMode === 'lock' ||
+      state.sheetMode === 'station' ||
+      state.sheetMode === 'history');
+
+  if (state.tab === 'stations') {
+    // Sheet mở: vẫn cập nhật detail; tránh rebuild list (giật scroll / nháy).
+    if (!sheetOpen || state.sheetMode === 'history') renderStations();
+  }
   if (state.tab === 'alerts') renderAlerts();
   if (state.tab === 'equipment') {
-    renderEquipmentList();
-    renderEquipmentFind();
+    if (!sheetOpen || state.sheetMode === 'lock') {
+      renderEquipmentList();
+      renderEquipmentFind();
+    } else if (state.equipmentFindOpen && state.sheetMode !== 'equipment') {
+      renderEquipmentFind();
+    }
   }
   if (state.tab === 'kho') renderEquipmentKho();
   if (state.tab === 'stats' && canViewStats()) renderStats();
@@ -1086,6 +1150,7 @@ function renderStations() {
     return;
   }
   empty.hidden = true;
+  withPreservedScroll(root, () => {
   root.innerHTML = list
     .map((s, index) => {
       const code = s.profile.maTram || s.stationKey;
@@ -1180,6 +1245,8 @@ function renderStations() {
       </article>`;
     })
     .join('');
+  });
+  root.classList.add('is-settled');
 }
 
 function renderAlerts() {
@@ -2940,6 +3007,7 @@ function renderEquipmentList() {
     return;
   }
   empty.hidden = true;
+  withPreservedScroll(root, () => {
   root.innerHTML = list
     .map((r, index) => {
       const geo =
@@ -3015,6 +3083,8 @@ function renderEquipmentList() {
       </article>`;
     })
     .join('');
+  });
+  root.classList.add('is-settled');
 }
 
 function openEquipmentSheet(maCsht, typeId = null, index = 0, opts = {}) {
@@ -4193,17 +4263,17 @@ function bindStationsListener() {
       .sort((a, b) =>
         (a.profile.maTram || a.stationKey).localeCompare(b.profile.maTram || b.stationKey, 'vi')
       );
-    render();
+    scheduleRender();
   });
   onValue(ref(db, 'equipment'), (snap) => {
     if (!state.user) return;
     state.equipmentByCsht = snap.val() || {};
-    render();
+    scheduleRender();
   });
   onValue(ref(db, 'equipmentKho'), (snap) => {
     if (!state.user) return;
     state.equipmentKho = snap.val() || {};
-    if (state.tab === 'equipment') render();
+    if (state.tab === 'kho' || state.tab === 'equipment') scheduleRender();
   });
   onValue(
     ref(db, 'equipmentKinds'),
@@ -4284,7 +4354,7 @@ function bindRolesListener() {
     state.pendingBlocked = val.pendingBlocked || {};
     state.rolesReady = true;
     if (canManageUserBlocks()) bindUsersListener();
-    render();
+    scheduleRender();
   });
 }
 

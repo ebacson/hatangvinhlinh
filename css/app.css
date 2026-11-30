@@ -1218,6 +1218,13 @@ main {
   animation-delay: calc(var(--i, 0) * 18ms);
 }
 
+/* Sau lần vẽ đầu: không animate lại khi RTDB rebuild list (tránh giật). */
+.stations-list.is-settled .station-card,
+#equipment-list.is-settled .station-card {
+  animation: none !important;
+  animation-delay: 0s !important;
+}
+
 .station-accent {
   position: absolute;
   left: 0;
