@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=153';
+} from './config.js?v=154';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=153';
+} from './forecast.js?v=154';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=153';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=153';
-import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=153';
+} from './stats.js?v=154';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=154';
+import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=154';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=153';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=153';
+} from './equipment.js?v=154';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=154';
 
 
 const app = initializeApp(firebaseConfig);

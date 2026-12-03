@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=153';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=153';
-import { BASE, APP_VERSION } from './config.js?v=153';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=154';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=154';
+import { BASE, APP_VERSION } from './config.js?v=154';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -138,6 +138,7 @@ function reportValue(key, ctx) {
   if (key === 'don_vi_quan_ly' || key.startsWith('don_vi_quan_ly_')) {
     return String(ctx.donViQuanLy || '').trim();
   }
+  if (key === 'tinh_trang' || key.startsWith('tinh_trang_')) return 'Đang hoạt động';
   return '';
 }
 
