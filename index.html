@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=150" />
+    <link rel="stylesheet" href="css/app.css?v=151" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -329,6 +329,35 @@
               <div class="settings-profile-meta">
                 <span id="settings-role" class="settings-role-pill">User</span>
               </div>
+            </section>
+
+            <section class="settings-card" id="report-settings">
+              <div class="admin-roles-head">
+                <h3>Thông tin báo cáo</h3>
+                <p class="muted tiny">Điền vào cột Email và Đơn vị quản lý khi xuất file phụ trợ.</p>
+              </div>
+              <form id="report-settings-form">
+                <div class="field">
+                  <label for="report-email">Email</label>
+                  <input
+                    id="report-email"
+                    type="email"
+                    inputmode="email"
+                    autocomplete="email"
+                    placeholder="email@congty.vn"
+                  />
+                </div>
+                <div class="field">
+                  <label for="report-org">Đơn vị quản lý</label>
+                  <input
+                    id="report-org"
+                    type="text"
+                    autocomplete="organization"
+                    placeholder="VD: Tổ hạ tầng Vĩnh Linh"
+                  />
+                </div>
+                <button type="submit" class="btn" id="report-settings-save">Lưu</button>
+              </form>
             </section>
 
             <section id="admin-roles" class="admin-roles settings-card" hidden>
@@ -646,6 +675,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=150"></script>
+    <script type="module" src="js/app.js?v=151"></script>
   </body>
 </html>

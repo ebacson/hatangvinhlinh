@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=150';
+} from './config.js?v=151';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=150';
+} from './forecast.js?v=151';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=150';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=150';
-import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=150';
+} from './stats.js?v=151';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=151';
+import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=151';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=150';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=150';
+} from './equipment.js?v=151';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=151';
 
 
 const app = initializeApp(firebaseConfig);
@@ -161,10 +161,15 @@ const state = {
   /** Map uid → { email, displayName, ... } */
   directoryUsers: {},
   usersBound: false,
+  /** Email ghi vào cột Email khi xuất báo cáo phụ trợ. */
+  reportEmail: '',
+  /** Đơn vị quản lý ghi vào cột tương ứng khi xuất báo cáo phụ trợ. */
+  donViQuanLy: '',
 };
 
 let unsubRoles = null;
 let unsubUsers = null;
+let unsubReportSettings = null;
 
 let unsubRunHistoryList = [];
 let cachedRunEventsByStation = {};
@@ -1622,6 +1627,99 @@ function renderSettings() {
 
   renderAdminRoles();
   renderUserModeration();
+  syncReportSettingsForm();
+}
+
+function reportSettingsStorageKey(uid = state.user?.uid) {
+  return uid ? `htvl-report-settings:${uid}` : '';
+}
+
+function readLocalReportSettings(uid = state.user?.uid) {
+  const key = reportSettingsStorageKey(uid);
+  if (!key) return { reportEmail: '', donViQuanLy: '' };
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '{}');
+    return {
+      reportEmail: String(raw.reportEmail || '').trim(),
+      donViQuanLy: String(raw.donViQuanLy || '').trim(),
+    };
+  } catch {
+    return { reportEmail: '', donViQuanLy: '' };
+  }
+}
+
+function writeLocalReportSettings(reportEmail, donViQuanLy, uid = state.user?.uid) {
+  const key = reportSettingsStorageKey(uid);
+  if (!key) return;
+  localStorage.setItem(key, JSON.stringify({ reportEmail, donViQuanLy }));
+}
+
+function syncReportSettingsForm() {
+  const emailInput = $('#report-email');
+  const orgInput = $('#report-org');
+  if (emailInput && document.activeElement !== emailInput && emailInput.value !== state.reportEmail) {
+    emailInput.value = state.reportEmail;
+  }
+  if (orgInput && document.activeElement !== orgInput && orgInput.value !== state.donViQuanLy) {
+    orgInput.value = state.donViQuanLy;
+  }
+}
+
+async function saveReportSettings(event) {
+  event?.preventDefault();
+  if (!state.user) {
+    toast('Cần đăng nhập để lưu');
+    return;
+  }
+  const reportEmail = String($('#report-email')?.value || '').trim();
+  const donViQuanLy = String($('#report-org')?.value || '').trim();
+  if (reportEmail && !reportEmail.includes('@')) {
+    toast('Email không hợp lệ');
+    return;
+  }
+  state.reportEmail = reportEmail;
+  state.donViQuanLy = donViQuanLy;
+  writeLocalReportSettings(reportEmail, donViQuanLy);
+  try {
+    await update(ref(db, `users/${state.user.uid}`), {
+      reportEmail,
+      donViQuanLy,
+      updatedAt: serverTimestamp(),
+    });
+    toast('Đã lưu thông tin báo cáo');
+  } catch (e) {
+    toast('Đã lưu trên máy này. Chưa đồng bộ được lên cloud');
+  }
+}
+
+function bindReportSettingsListener(user) {
+  if (unsubReportSettings) {
+    unsubReportSettings();
+    unsubReportSettings = null;
+  }
+  const local = readLocalReportSettings(user.uid);
+  state.reportEmail = local.reportEmail;
+  state.donViQuanLy = local.donViQuanLy;
+  unsubReportSettings = onValue(ref(db, `users/${user.uid}`), (snap) => {
+    const val = snap.val() || {};
+    if (Object.prototype.hasOwnProperty.call(val, 'reportEmail')) {
+      state.reportEmail = String(val.reportEmail || '').trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(val, 'donViQuanLy')) {
+      state.donViQuanLy = String(val.donViQuanLy || '').trim();
+    }
+    writeLocalReportSettings(state.reportEmail, state.donViQuanLy, user.uid);
+    if (state.tab === 'settings') syncReportSettingsForm();
+  });
+}
+
+function stopReportSettingsListener() {
+  if (unsubReportSettings) {
+    unsubReportSettings();
+    unsubReportSettings = null;
+  }
+  state.reportEmail = '';
+  state.donViQuanLy = '';
 }
 
 function renderAdminRoles() {
@@ -3260,6 +3358,8 @@ async function exportEquipmentExcel() {
     await downloadPhuTroReport({
       sites,
       filename: `Export_PhuTro_${exportStamp()}.xlsx`,
+      reportEmail: state.reportEmail,
+      donViQuanLy: state.donViQuanLy,
     });
     const deviceCount = sites.reduce(
       (sum, site) =>
@@ -4648,6 +4748,9 @@ function bindEvents() {
     }
   });
 
+  $('#report-settings-form')?.addEventListener('submit', (e) => {
+    saveReportSettings(e);
+  });
   $('#admin-grant-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     grantAdmin($('#admin-email')?.value || '');
@@ -5078,6 +5181,7 @@ function startAuth() {
       }
       // Không chặn UI nếu ghi profile/roles chậm hoặc lỗi mạng.
       upsertCurrentUserProfile(user).catch(() => {});
+      bindReportSettingsListener(user);
       bindRolesListener();
       bindStationsListener();
     } else {
@@ -5087,6 +5191,7 @@ function startAuth() {
       stopRunHistoryListener();
       stopRolesListener();
       stopUsersListener();
+      stopReportSettingsListener();
     }
     render();
   });

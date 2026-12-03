@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=150';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=150';
-import { BASE, APP_VERSION } from './config.js?v=150';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=151';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=151';
+import { BASE, APP_VERSION } from './config.js?v=151';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -133,10 +133,20 @@ function resolveValue(header, device, typeId) {
   return '';
 }
 
+function reportValue(key, ctx) {
+  if (key === 'email') return String(ctx.email || '').trim();
+  if (key === 'don_vi_quan_ly' || key.startsWith('don_vi_quan_ly_')) {
+    return String(ctx.donViQuanLy || '').trim();
+  }
+  return '';
+}
+
 function cellForHeader(header, device, typeId, ctx) {
   const key = slug(header.text);
   if (key === 'stt') return String(ctx.stt);
   if (key === 'ma_csht' || key.startsWith('ma_csht_')) return ctx.maCsht || '';
+  const fromReport = reportValue(key, ctx);
+  if (fromReport) return fromReport;
   const value = resolveValue(header.text, device, typeId);
   if (value) return value;
   return header.required ? 'KC' : '';
@@ -298,8 +308,9 @@ function rowsForSheet(typeId, sites) {
 /**
  * @param {Uint8Array} templateBytes
  * @param {{ maCsht: string, devices: Record<string, object[]> }[]} sites
+ * @param {{ email?: string, donViQuanLy?: string }} [report]
  */
-export function buildPhuTroXlsx(templateBytes, sites) {
+export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
   const files = unzipSync(templateBytes);
   const text = (path) => strFromU8(files[path]);
   const sharedKey = Object.keys(files).find((k) => k.replace(/\\/g, '/').endsWith('xl/sharedStrings.xml'));
@@ -308,6 +319,10 @@ export function buildPhuTroXlsx(templateBytes, sites) {
   if (!sharedKey || !workbookKey || !relsKey) {
     throw new Error('File mẫu không đúng định dạng xlsx');
   }
+  const reportCtx = {
+    email: String(report.email || '').trim(),
+    donViQuanLy: String(report.donViQuanLy || '').trim(),
+  };
   const strings = parseSharedStrings(text(sharedKey));
   const sheets = parseSheets(text(workbookKey));
   const rels = parseRels(text(relsKey));
@@ -326,7 +341,12 @@ export function buildPhuTroXlsx(templateBytes, sites) {
     if (!sourceRows.length) continue;
     const table = sourceRows.map((row) =>
       headers.map((header) =>
-        cellForHeader(header, row.device, typeId, { stt: row.stt, maCsht: row.maCsht })
+        cellForHeader(header, row.device, typeId, {
+          stt: row.stt,
+          maCsht: row.maCsht,
+          email: reportCtx.email,
+          donViQuanLy: reportCtx.donViQuanLy,
+        })
       )
     );
     files[fileKey] = strToU8(fillSheetXml(sheetXml, headers, table));
@@ -335,12 +355,15 @@ export function buildPhuTroXlsx(templateBytes, sites) {
   return zipSync(files, { level: 6 });
 }
 
-export async function downloadPhuTroReport({ sites, filename }) {
+export async function downloadPhuTroReport({ sites, filename, reportEmail, donViQuanLy }) {
   const url = `${BASE}/assets/TemplatePhuTroUpdate.xlsx?v=${APP_VERSION}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Không tải được file mẫu (${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
-  const out = buildPhuTroXlsx(bytes, sites);
+  const out = buildPhuTroXlsx(bytes, sites, {
+    email: reportEmail,
+    donViQuanLy,
+  });
   const blob = new Blob([out], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
