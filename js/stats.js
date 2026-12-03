@@ -144,7 +144,9 @@ export function computeStats(stations, filters) {
   const stationKey = filters.stationKey || '';
 
   const scopedStations = stationKey
-    ? stations.filter((s) => s.stationKey === stationKey)
+    ? stations.filter(
+        (s) => s.stationKey === stationKey || (s.groupMembers || []).includes(stationKey)
+      )
     : stations;
 
   const allRuns = [];

@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=147';
+} from './config.js?v=148';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=147';
+} from './forecast.js?v=148';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=147';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=147';
+} from './stats.js?v=148';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=148';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=147';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=147';
+} from './equipment.js?v=148';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=148';
 
 
 const app = initializeApp(firebaseConfig);
@@ -165,7 +165,8 @@ const state = {
 let unsubRoles = null;
 let unsubUsers = null;
 
-let unsubRunHistory = null;
+let unsubRunHistoryList = [];
+let cachedRunEventsByStation = {};
 let cachedRunEvents = {};
 const RUN_HISTORY_LIMIT = 40;
 
@@ -434,13 +435,44 @@ function mergeGeneratorStationGroups(rawList) {
       members.length === 1
         ? primary.runs || []
         : dedupeRuns(members.flatMap((m) => m.runs || []));
-    // Stats: lấy bản có runMinutesSinceRefuel / total đầy đủ nhất (thường cùng primary).
-    let stats = primary.stats || {};
+    const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+
+    // Stats: ưu tiên primary (hồ sơ NL), rồi bổ sung tổng/phút sau đổ từ toàn nhóm.
+    let stats = { ...(primary.stats || {}) };
     for (const m of members) {
       const a = toNum(m.stats?.runMinutesSinceRefuel);
       const b = toNum(stats.runMinutesSinceRefuel);
-      if (a != null && (b == null || a >= b)) stats = m.stats || stats;
+      if (a != null && (b == null || a > b)) {
+        stats = { ...stats, ...(m.stats || {}) };
+      }
     }
+    const memberTotals = members
+      .map((m) => toNum(m.stats?.totalRunMinutes))
+      .filter((n) => n != null);
+    const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : null;
+    const mergedTotal =
+      totalFromRuns > 0
+        ? Math.max(totalFromRuns, maxMemberTotal || 0, toNum(stats.totalRunMinutes) || 0)
+        : maxMemberTotal ?? toNum(stats.totalRunMinutes);
+    if (mergedTotal != null) {
+      stats = { ...stats, totalRunMinutes: mergedTotal };
+    }
+    const fuelBase = toNum(primary.profile?.lastFuelTotalRunMinutes);
+    if (fuelBase != null && mergedTotal != null) {
+      stats = {
+        ...stats,
+        runMinutesSinceRefuel: Math.max(0, mergedTotal - fuelBase),
+      };
+    }
+
+    const groupMembers = members.map((m) => m.stationKey);
+    const groupAliases = [
+      ...new Set(
+        members
+          .map((m) => String(m.profile?.maTram || m.stationKey || '').trim())
+          .filter((x) => x && x !== displayMaTram)
+      ),
+    ];
     out.push({
       ...primary,
       profile: {
@@ -458,8 +490,8 @@ function mergeGeneratorStationGroups(rawList) {
       },
       runs,
       displayMaTram,
-      groupMembers: members.map((m) => m.stationKey),
-      groupAliases: [],
+      groupMembers,
+      groupAliases,
     });
   }
   return out;
@@ -471,6 +503,50 @@ function rawGeneratorStations() {
 
 function generatorStations() {
   return mergeGeneratorStationGroups(rawGeneratorStations());
+}
+
+/** Trạm đã gộp theo mã lõi (máy nổ / NL / lịch sử / thống kê). */
+function findGroupedGeneratorStation(stationKey) {
+  const key = String(stationKey || '');
+  if (!key) return null;
+  return (
+    generatorStations().find(
+      (s) => s.stationKey === key || (s.groupMembers || []).includes(key)
+    ) || null
+  );
+}
+
+function findStationForUi(stationKey) {
+  return findGroupedGeneratorStation(stationKey) || state.stations.find((x) => x.stationKey === stationKey) || null;
+}
+
+function runHistoryBindId(station) {
+  const members =
+    station?.groupMembers?.length > 0 ? station.groupMembers : station?.stationKey ? [station.stationKey] : [];
+  return members
+    .map(String)
+    .sort()
+    .join('|');
+}
+
+function splitRunEventId(id) {
+  const raw = String(id || '');
+  const i = raw.indexOf('::');
+  if (i <= 0) {
+    return { ownerStationKey: state.selectedKey, rawEventId: raw };
+  }
+  return { ownerStationKey: raw.slice(0, i), rawEventId: raw.slice(i + 2) };
+}
+
+function mergeCachedRunEvents() {
+  const merged = {};
+  for (const [sk, events] of Object.entries(cachedRunEventsByStation)) {
+    for (const [eid, ev] of Object.entries(events || {})) {
+      if (!ev || typeof ev !== 'object') continue;
+      merged[`${sk}::${eid}`] = ev;
+    }
+  }
+  return merged;
 }
 
 function filteredStations() {
@@ -518,6 +594,12 @@ function alertSourceBadge(_source) {
 
 function activeAlerts(deviceTypes) {
   const types = Array.isArray(deviceTypes) ? deviceTypes : [deviceTypes];
+  const groupedByMember = new Map();
+  for (const g of generatorStations()) {
+    for (const mk of g.groupMembers || [g.stationKey]) {
+      groupedByMember.set(mk, g);
+    }
+  }
   const best = new Map();
   for (const s of state.stations) {
     for (const deviceType of types) {
@@ -528,16 +610,23 @@ function activeAlerts(deviceTypes) {
       const updatedAt = toNum(status.updatedAt) || 0;
       const source = normalizeAlertSource(status.lastSource);
       const groupKey = `${stationGroupKey(s)}|${deviceType}`;
+      const grouped = groupedByMember.get(s.stationKey);
+      const useGroupedFuel =
+        !!grouped && String(deviceType || '').toUpperCase().includes('MAY_NO');
       const row = {
         stationKey: s.stationKey,
-        maTram: coreMaTram(s.profile.maTram || s.stationKey) || s.profile.maTram || s.stationKey,
-        tenTram: s.profile.tenTram || '',
+        maTram:
+          (useGroupedFuel && (grouped.displayMaTram || grouped.profile?.maTram)) ||
+          coreMaTram(s.profile.maTram || s.stationKey) ||
+          s.profile.maTram ||
+          s.stationKey,
+        tenTram: (useGroupedFuel && grouped.profile?.tenTram) || s.profile.tenTram || '',
         alertAt: scAt || updatedAt,
         scEventTime: status.scEventTime || null,
         alarmCause: status.alarmCause || null,
         alarmDetail: status.alarmDetail || null,
-        profile: s.profile,
-        stats: s.stats,
+        profile: useGroupedFuel ? grouped.profile : s.profile,
+        stats: useGroupedFuel ? grouped.stats : s.stats,
         clearedBy: status.clearedBy || null,
         deviceType,
         source,
@@ -895,8 +984,8 @@ function exportStatsExcel() {
   const periodText = statsPeriodText(data);
   const stationLabel = state.statsStationKey
     ? (() => {
-        const s = state.stations.find((x) => x.stationKey === state.statsStationKey);
-        return s?.profile?.maTram || state.statsStationKey;
+        const s = findStationForUi(state.statsStationKey);
+        return s?.displayMaTram || s?.profile?.maTram || state.statsStationKey;
       })()
     : 'Tat-ca-tram';
 
@@ -1742,10 +1831,15 @@ function renderRunHistory() {
 }
 
 function stopRunHistoryListener() {
-  if (unsubRunHistory) {
-    unsubRunHistory();
-    unsubRunHistory = null;
+  for (const unsub of unsubRunHistoryList) {
+    try {
+      unsub();
+    } catch (_) {
+      /* ignore */
+    }
   }
+  unsubRunHistoryList = [];
+  cachedRunEventsByStation = {};
   cachedRunEvents = {};
   state.runHistory = [];
   state.runHistoryKey = null;
@@ -1753,7 +1847,9 @@ function stopRunHistoryListener() {
 }
 
 function refreshRunHistoryFromCache(station) {
-  if (!station || state.runHistoryKey !== station.stationKey) return;
+  if (!station) return;
+  const bindId = runHistoryBindId(station);
+  if (state.runHistoryKey !== bindId) return;
   state.runHistory = buildRunHistory(cachedRunEvents, station);
   renderRunHistory();
 }
@@ -1764,20 +1860,31 @@ function bindRunHistory(stationKey) {
     renderRunHistory();
     return;
   }
-  if (state.runHistoryKey === stationKey && unsubRunHistory) {
-    refreshRunHistoryFromCache(state.stations.find((x) => x.stationKey === stationKey));
+  const station = findStationForUi(stationKey);
+  const members =
+    station?.groupMembers?.length > 0 ? station.groupMembers : [stationKey];
+  const bindId = members
+    .map(String)
+    .sort()
+    .join('|');
+  if (state.runHistoryKey === bindId && unsubRunHistoryList.length) {
+    refreshRunHistoryFromCache(station);
     return;
   }
   stopRunHistoryListener();
-  state.runHistoryKey = stationKey;
+  state.runHistoryKey = bindId;
   state.runHistoryLoading = true;
   renderRunHistory();
 
-  unsubRunHistory = onValue(ref(db, `stations/${stationKey}/events`), (snap) => {
-    cachedRunEvents = snap.val() || {};
-    state.runHistoryLoading = false;
-    refreshRunHistoryFromCache(state.stations.find((x) => x.stationKey === stationKey));
-  });
+  for (const mk of members) {
+    const unsub = onValue(ref(db, `stations/${mk}/events`), (snap) => {
+      cachedRunEventsByStation[mk] = snap.val() || {};
+      cachedRunEvents = mergeCachedRunEvents();
+      state.runHistoryLoading = false;
+      refreshRunHistoryFromCache(findStationForUi(stationKey));
+    });
+    unsubRunHistoryList.push(unsub);
+  }
 }
 
 function openStationSheet(stationKey, mode) {
@@ -1810,8 +1917,13 @@ async function deleteRunHistoryEvent(eventId) {
     return;
   }
   if (!confirm('Xóa lần chạy này khỏi lịch sử?\nKhông tự chỉnh lại tổng giờ chạy đã cộng.')) return;
+  const { ownerStationKey, rawEventId } = splitRunEventId(eventId);
+  if (!ownerStationKey || !rawEventId) {
+    toast('Không xác định được bản ghi lịch sử');
+    return;
+  }
   try {
-    await remove(ref(db, `stations/${state.selectedKey}/events/${eventId}`));
+    await remove(ref(db, `stations/${ownerStationKey}/events/${rawEventId}`));
     toast('Đã xóa lịch sử chạy');
   } catch (e) {
     toast('Xóa thất bại: ' + (e.message || e));
@@ -1831,8 +1943,13 @@ async function editRunHistoryEvent(eventId, currentMinutes) {
     return;
   }
   const rounded = Math.round(minutes);
+  const { ownerStationKey, rawEventId } = splitRunEventId(eventId);
+  if (!ownerStationKey || !rawEventId) {
+    toast('Không xác định được bản ghi lịch sử');
+    return;
+  }
   try {
-    await update(ref(db, `stations/${state.selectedKey}/events/${eventId}`), {
+    await update(ref(db, `stations/${ownerStationKey}/events/${rawEventId}`), {
       durationMinutesEffective: rounded,
       durationMinutesFromRange: rounded,
       durationToken: `${rounded}p`,
@@ -2317,7 +2434,7 @@ function renderDetail() {
     renderEquipmentEditor(csht, draftReinited);
     return;
   }
-  const s = state.stations.find((x) => x.stationKey === state.selectedKey);
+  const s = findStationForUi(state.selectedKey);
   if (!s) {
     state.selectedKey = null;
     state.sheetMode = null;
@@ -2325,6 +2442,10 @@ function renderDetail() {
     backdrop.hidden = true;
     stopRunHistoryListener();
     return;
+  }
+  // Lưu nhiên liệu / sửa trạm luôn ghi vào node primary của nhóm.
+  if (s.stationKey && state.selectedKey !== s.stationKey) {
+    state.selectedKey = s.stationKey;
   }
   const isEdit = state.sheetMode === 'edit';
   const isLock = state.sheetMode === 'lock';
@@ -2363,7 +2484,7 @@ function renderDetail() {
     badge.classList.toggle('is-equipment', false);
     badge.classList.toggle('is-station', isStation);
   }
-  $('#detail-title').textContent = s.profile.maTram || s.stationKey;
+  $('#detail-title').textContent = s.displayMaTram || s.profile.maTram || s.stationKey;
   $('#detail-subtitle').textContent = s.profile.tenTram || '—';
 
   if (isEdit) {
@@ -2383,10 +2504,12 @@ function renderDetail() {
       sheet.dataset.bound = '1';
     }
     const predicted = stationForecast(s);
+    const totalFromRuns = (s.runs || []).reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+    const detailTotal = totalFromRuns > 0 ? totalFromRuns : s.stats.totalRunMinutes;
     $('#detail-forecast').textContent =
       predicted == null ? 'Chưa đủ dữ liệu để dự báo' : formatPercent(predicted);
     $('#detail-since').textContent = formatMinutes(s.stats.runMinutesSinceRefuel);
-    $('#detail-total').textContent = formatMinutes(s.stats.totalRunMinutes);
+    $('#detail-total').textContent = formatMinutes(detailTotal);
     $('#detail-editor').textContent = s.profile.lastEditedBy || '--';
     $('#detail-edited-at').textContent = s.profile.lastEditedAt
       ? formatMillis(s.profile.lastEditedAt)
@@ -2426,9 +2549,13 @@ function renderDetail() {
   }
 
   if (isHistory) {
+    const totalFromRuns = (s.runs || []).reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+    const historyTotal =
+      totalFromRuns > 0 ? totalFromRuns : s.stats.totalRunMinutes;
     $('#history-since').textContent = formatMinutes(s.stats.runMinutesSinceRefuel);
-    $('#history-total').textContent = formatMinutes(s.stats.totalRunMinutes);
-    if (state.runHistoryKey !== s.stationKey || !unsubRunHistory) {
+    $('#history-total').textContent = formatMinutes(historyTotal);
+    const bindId = runHistoryBindId(s);
+    if (state.runHistoryKey !== bindId || !unsubRunHistoryList.length) {
       bindRunHistory(s.stationKey);
     } else {
       refreshRunHistoryFromCache(s);
@@ -2583,9 +2710,7 @@ async function deleteStation(stationKey) {
 
 async function saveLockCode() {
   if (!state.user) return;
-  const station = state.selectedKey
-    ? state.stations.find((x) => x.stationKey === state.selectedKey)
-    : null;
+  const station = state.selectedKey ? findStationForUi(state.selectedKey) : null;
   const csht = String(
     state.selectedCsht || station?.profile?.maCsht || ''
   ).trim();
