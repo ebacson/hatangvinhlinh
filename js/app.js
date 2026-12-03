@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=148';
+} from './config.js?v=149';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=148';
+} from './forecast.js?v=149';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=148';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=148';
+} from './stats.js?v=149';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=149';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=148';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=148';
+} from './equipment.js?v=149';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=149';
 
 
 const app = initializeApp(firebaseConfig);
@@ -168,7 +168,7 @@ let unsubUsers = null;
 let unsubRunHistoryList = [];
 let cachedRunEventsByStation = {};
 let cachedRunEvents = {};
-const RUN_HISTORY_LIMIT = 40;
+const RUN_HISTORY_LIMIT = 300;
 
 function normalizeEmail(email) {
   return String(email || '')
@@ -410,6 +410,23 @@ function pickBestMayNoMember(members) {
   return best;
 }
 
+/** Mọi node RTDB cùng mã lõi (kể cả node chỉ có events, không còn MAY_NO_EAS). */
+function stationsInSameGroup(seed) {
+  if (!seed) return [];
+  const gk = stationGroupKey(seed);
+  if (!gk || gk === 'key:') {
+    return seed.stationKey ? state.stations.filter((s) => s.stationKey === seed.stationKey) : [];
+  }
+  return state.stations.filter((s) => stationGroupKey(s) === gk);
+}
+
+function groupMemberKeysFor(seed) {
+  const keys = stationsInSameGroup(seed).map((s) => s.stationKey);
+  if (keys.length) return [...new Set(keys)];
+  if (seed?.groupMembers?.length) return [...new Set(seed.groupMembers.map(String))];
+  return seed?.stationKey ? [seed.stationKey] : [];
+}
+
 /** Gộp mọi node SL/UL/3G/4G… cùng mã lõi → 1 trạm máy nổ / 1 phép tính NL. */
 function mergeGeneratorStationGroups(rawList) {
   const buckets = new Map();
@@ -423,52 +440,57 @@ function mergeGeneratorStationGroups(rawList) {
     members.sort((a, b) => stationFuelMergeScore(b) - stationFuelMergeScore(a));
     const primary = members[0];
     const mayNoMember = pickBestMayNoMember(members);
+    // Mở rộng: lấy mọi node cùng mã lõi (events KP có thể nằm ở LN/SL… không còn SC).
+    const allMembers = stationsInSameGroup(primary);
+    const runSource = allMembers.length ? allMembers : members;
     const displayMaTram =
       coreMaTram(primary.profile?.maTram || primary.stationKey) ||
       primary.profile?.maTram ||
       primary.stationKey;
     const maCsht =
       String(primary.profile?.maCsht || '').trim() ||
-      members.map((m) => String(m.profile?.maCsht || '').trim()).find(Boolean) ||
+      runSource.map((m) => String(m.profile?.maCsht || '').trim()).find(Boolean) ||
       '';
     const runs =
-      members.length === 1
-        ? primary.runs || []
-        : dedupeRuns(members.flatMap((m) => m.runs || []));
+      runSource.length === 1
+        ? runSource[0].runs || []
+        : dedupeRuns(runSource.flatMap((m) => m.runs || []));
     const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
 
-    // Stats: ưu tiên primary (hồ sơ NL), rồi bổ sung tổng/phút sau đổ từ toàn nhóm.
+    // Stats hiển thị / dự báo: ưu tiên tổng KP đã gộp (khớp lịch sử), không lấy max stats phình.
     let stats = { ...(primary.stats || {}) };
-    for (const m of members) {
-      const a = toNum(m.stats?.runMinutesSinceRefuel);
-      const b = toNum(stats.runMinutesSinceRefuel);
-      if (a != null && (b == null || a > b)) {
-        stats = { ...stats, ...(m.stats || {}) };
-      }
-    }
-    const memberTotals = members
+    const memberTotals = runSource
       .map((m) => toNum(m.stats?.totalRunMinutes))
       .filter((n) => n != null);
     const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : null;
-    const mergedTotal =
+    const fuelTotal =
       totalFromRuns > 0
         ? Math.max(totalFromRuns, maxMemberTotal || 0, toNum(stats.totalRunMinutes) || 0)
         : maxMemberTotal ?? toNum(stats.totalRunMinutes);
-    if (mergedTotal != null) {
-      stats = { ...stats, totalRunMinutes: mergedTotal };
+    // Tổng trên thẻ / lịch sử ưu tiên đúng tổng KP (đồng bộ danh sách Chi tiết).
+    const displayTotal = totalFromRuns > 0 ? totalFromRuns : fuelTotal;
+    if (displayTotal != null) {
+      stats = { ...stats, totalRunMinutes: displayTotal };
     }
     const fuelBase = toNum(primary.profile?.lastFuelTotalRunMinutes);
-    if (fuelBase != null && mergedTotal != null) {
+    if (fuelBase != null && fuelTotal != null) {
       stats = {
         ...stats,
-        runMinutesSinceRefuel: Math.max(0, mergedTotal - fuelBase),
+        runMinutesSinceRefuel: Math.max(0, fuelTotal - fuelBase),
       };
+    } else {
+      let bestSince = toNum(stats.runMinutesSinceRefuel);
+      for (const m of runSource) {
+        const a = toNum(m.stats?.runMinutesSinceRefuel);
+        if (a != null && (bestSince == null || a > bestSince)) bestSince = a;
+      }
+      if (bestSince != null) stats = { ...stats, runMinutesSinceRefuel: bestSince };
     }
 
-    const groupMembers = members.map((m) => m.stationKey);
+    const groupMembers = runSource.map((m) => m.stationKey);
     const groupAliases = [
       ...new Set(
-        members
+        runSource
           .map((m) => String(m.profile?.maTram || m.stationKey || '').trim())
           .filter((x) => x && x !== displayMaTram)
       ),
@@ -521,8 +543,7 @@ function findStationForUi(stationKey) {
 }
 
 function runHistoryBindId(station) {
-  const members =
-    station?.groupMembers?.length > 0 ? station.groupMembers : station?.stationKey ? [station.stationKey] : [];
+  const members = groupMemberKeysFor(station);
   return members
     .map(String)
     .sort()
@@ -1759,7 +1780,8 @@ function renderUserModeration() {
 }
 
 function buildRunHistory(eventsMap, station) {
-  const rows = extractMayNoRuns(eventsMap).map((r) => ({
+  const extracted = extractMayNoRuns(eventsMap);
+  const rows = extracted.map((r) => ({
     id: r.id,
     active: false,
     start: r.start,
@@ -1787,7 +1809,38 @@ function buildRunHistory(eventsMap, station) {
   }
 
   rows.sort((a, b) => b.sortAt - a.sortAt);
-  return rows.slice(0, RUN_HISTORY_LIMIT);
+  const completedMinutes = extracted.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+  return {
+    rows: rows.slice(0, RUN_HISTORY_LIMIT),
+    completedCount: extracted.length,
+    completedMinutes,
+    shownCount: Math.min(rows.length, RUN_HISTORY_LIMIT),
+  };
+}
+
+function updateHistorySummary(station, historyMeta) {
+  const sinceEl = $('#history-since');
+  const totalEl = $('#history-total');
+  const hintEl = document.querySelector('#detail-history-panel .sheet-block-hint');
+  if (!station) return;
+  const completedMinutes = historyMeta?.completedMinutes;
+  const total =
+    completedMinutes != null && completedMinutes > 0
+      ? completedMinutes
+      : (station.runs || []).reduce((sum, r) => sum + (Number(r.minutes) || 0), 0) ||
+        station.stats?.totalRunMinutes;
+  if (sinceEl) sinceEl.textContent = formatMinutes(station.stats?.runMinutesSinceRefuel);
+  if (totalEl) totalEl.textContent = formatMinutes(total);
+  if (hintEl) {
+    const n = historyMeta?.completedCount;
+    if (n == null) {
+      hintEl.textContent = 'Mới nhất trước';
+    } else if (historyMeta.shownCount < n) {
+      hintEl.textContent = `${n} lần · hiện ${historyMeta.shownCount} mới nhất`;
+    } else {
+      hintEl.textContent = n ? `${n} lần chạy` : 'Chưa có KP';
+    }
+  }
 }
 
 function renderRunHistory() {
@@ -1850,7 +1903,9 @@ function refreshRunHistoryFromCache(station) {
   if (!station) return;
   const bindId = runHistoryBindId(station);
   if (state.runHistoryKey !== bindId) return;
-  state.runHistory = buildRunHistory(cachedRunEvents, station);
+  const built = buildRunHistory(cachedRunEvents, station);
+  state.runHistory = built.rows;
+  updateHistorySummary(station, built);
   renderRunHistory();
 }
 
@@ -1861,14 +1916,14 @@ function bindRunHistory(stationKey) {
     return;
   }
   const station = findStationForUi(stationKey);
-  const members =
-    station?.groupMembers?.length > 0 ? station.groupMembers : [stationKey];
+  const seed = station || { stationKey, profile: { maTram: stationKey } };
+  const members = groupMemberKeysFor(seed);
   const bindId = members
     .map(String)
     .sort()
     .join('|');
   if (state.runHistoryKey === bindId && unsubRunHistoryList.length) {
-    refreshRunHistoryFromCache(station);
+    refreshRunHistoryFromCache(station || seed);
     return;
   }
   stopRunHistoryListener();
@@ -1881,7 +1936,7 @@ function bindRunHistory(stationKey) {
       cachedRunEventsByStation[mk] = snap.val() || {};
       cachedRunEvents = mergeCachedRunEvents();
       state.runHistoryLoading = false;
-      refreshRunHistoryFromCache(findStationForUi(stationKey));
+      refreshRunHistoryFromCache(findStationForUi(stationKey) || seed);
     });
     unsubRunHistoryList.push(unsub);
   }
@@ -2549,11 +2604,7 @@ function renderDetail() {
   }
 
   if (isHistory) {
-    const totalFromRuns = (s.runs || []).reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
-    const historyTotal =
-      totalFromRuns > 0 ? totalFromRuns : s.stats.totalRunMinutes;
-    $('#history-since').textContent = formatMinutes(s.stats.runMinutesSinceRefuel);
-    $('#history-total').textContent = formatMinutes(historyTotal);
+    updateHistorySummary(s, null);
     const bindId = runHistoryBindId(s);
     if (state.runHistoryKey !== bindId || !unsubRunHistoryList.length) {
       bindRunHistory(s.stationKey);
