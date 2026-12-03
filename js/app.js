@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=146';
+} from './config.js?v=147';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=146';
+} from './forecast.js?v=147';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,8 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=146';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=146';
+} from './stats.js?v=147';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=147';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +77,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=146';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=146';
+} from './equipment.js?v=147';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=147';
 
 
 const app = initializeApp(firebaseConfig);
@@ -344,8 +344,8 @@ function withPreservedScroll(el, update) {
 }
 
 /**
- * Mã trạm lõi cho máy nổ / nhiên liệu: bỏ hẳn SL/UL/3G/4G/…
- * (mỗi trạm 1 máy nổ; cảnh báo có thể nằm trên nhiều node).
+ * Mã trạm lõi: VLH008.
+ * Bỏ tiền tố LN/SL/UL/3G/4G/5G… và hậu tố loại (E/M/M21…) + tỉnh (-QTI).
  */
 function coreMaTram(raw) {
   let n = String(raw || '')
@@ -355,9 +355,10 @@ function coreMaTram(raw) {
   let prev = '';
   while (n && n !== prev) {
     prev = n;
-    n = n.replace(/^(UL|GU|3G|4G|5G|SR|SL|GTEL)-/i, '');
+    n = n.replace(/^(UL|GU|LN|3G|4G|5G|SR|SL|GTEL)-/i, '');
   }
-  return n;
+  const m = n.match(/^([A-Z]{3}\d{3})/);
+  return m ? m[1] : n;
 }
 
 /** Gom nhiên liệu / máy nổ luôn theo mã lõi (không theo tiền tố node). */

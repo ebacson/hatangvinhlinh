@@ -1,31 +1,31 @@
-const CACHE = 'htvl-v146';
+const CACHE = 'htvl-v147';
 const BASE = '/hatangvinhlinh';
 const ASSETS = [
   `${BASE}/`,
   `${BASE}/index.html`,
-  `${BASE}/index.html?v=146`,
+  `${BASE}/index.html?v=147`,
   `${BASE}/css/app.css`,
-  `${BASE}/css/app.css?v=146`,
+  `${BASE}/css/app.css?v=147`,
   `${BASE}/js/app.js`,
-  `${BASE}/js/app.js?v=146`,
+  `${BASE}/js/app.js?v=147`,
   `${BASE}/js/config.js`,
-  `${BASE}/js/config.js?v=146`,
+  `${BASE}/js/config.js?v=147`,
   `${BASE}/js/forecast.js`,
-  `${BASE}/js/forecast.js?v=146`,
+  `${BASE}/js/forecast.js?v=147`,
   `${BASE}/js/stats.js`,
-  `${BASE}/js/stats.js?v=146`,
+  `${BASE}/js/stats.js?v=147`,
   `${BASE}/js/exportExcel.js`,
-  `${BASE}/js/exportExcel.js?v=146`,
+  `${BASE}/js/exportExcel.js?v=147`,
   `${BASE}/js/equipment.js`,
-  `${BASE}/js/equipment.js?v=146`,
+  `${BASE}/js/equipment.js?v=147`,
   `${BASE}/js/equipment-schema.js`,
-  `${BASE}/js/equipment-schema.js?v=146`,
+  `${BASE}/js/equipment-schema.js?v=147`,
   `${BASE}/js/equipment-data.json`,
-  `${BASE}/js/equipment-data.json?v=146`,
+  `${BASE}/js/equipment-data.json?v=147`,
   `${BASE}/js/qr-scan.js`,
-  `${BASE}/js/qr-scan.js?v=146`,
+  `${BASE}/js/qr-scan.js?v=147`,
   `${BASE}/js/jsqr.min.js`,
-  `${BASE}/js/jsqr.min.js?v=146`,
+  `${BASE}/js/jsqr.min.js?v=147`,
   `${BASE}/manifest.webmanifest`,
   `${BASE}/icons/icon-192.png`,
   `${BASE}/icons/icon-512.png`,
@@ -93,7 +93,7 @@ self.addEventListener('fetch', (event) => {
         .catch(() =>
           caches
             .match(req)
-            .then((c) => c || caches.match(`${BASE}/index.html`) || caches.match(`${BASE}/index.html?v=146`))
+            .then((c) => c || caches.match(`${BASE}/index.html`) || caches.match(`${BASE}/index.html?v=147`))
         )
     );
     return;
