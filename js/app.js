@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=152';
+} from './config.js?v=153';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=152';
+} from './forecast.js?v=153';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=152';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=152';
-import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=152';
+} from './stats.js?v=153';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=153';
+import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=153';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=152';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=152';
+} from './equipment.js?v=153';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=153';
 
 
 const app = initializeApp(firebaseConfig);
@@ -161,10 +161,10 @@ const state = {
   /** Map uid → { email, displayName, ... } */
   directoryUsers: {},
   usersBound: false,
-  /** Email ghi vào cột Email khi xuất báo cáo phụ trợ. */
+  /** Email và đơn vị quản lý dùng chung khi xuất báo cáo phụ trợ. */
   reportEmail: '',
-  /** Đơn vị quản lý ghi vào cột tương ứng khi xuất báo cáo phụ trợ. */
   donViQuanLy: '',
+  reportSettingsFromCloud: false,
 };
 
 let unsubRoles = null;
@@ -215,6 +215,11 @@ function canManageUserBlocks() {
 
 /** Admin/root: sửa thông tin trạm hoặc xóa trạm. */
 function canManageStations() {
+  return isPrivilegedUser();
+}
+
+/** Admin/root sửa email và đơn vị quản lý dùng khi xuất báo cáo. */
+function canEditReportSettings() {
   return isPrivilegedUser();
 }
 
@@ -1630,45 +1635,56 @@ function renderSettings() {
   syncReportSettingsForm();
 }
 
-function reportSettingsStorageKey(uid = state.user?.uid) {
-  return uid ? `htvl-report-settings:${uid}` : '';
+function reportSettingsStorageKey() {
+  return 'htvl-report-settings';
 }
 
 function readLocalReportSettings(uid = state.user?.uid) {
-  const key = reportSettingsStorageKey(uid);
-  if (!key) return { reportEmail: '', donViQuanLy: '' };
-  try {
-    const raw = JSON.parse(localStorage.getItem(key) || '{}');
-    return {
-      reportEmail: String(raw.reportEmail || '').trim(),
-      donViQuanLy: String(raw.donViQuanLy || '').trim(),
-    };
-  } catch {
-    return { reportEmail: '', donViQuanLy: '' };
-  }
+  const parse = (raw) => {
+    try {
+      const data = JSON.parse(raw || '{}');
+      return {
+        reportEmail: String(data.reportEmail || '').trim(),
+        donViQuanLy: String(data.donViQuanLy || '').trim(),
+      };
+    } catch {
+      return { reportEmail: '', donViQuanLy: '' };
+    }
+  };
+  const shared = parse(localStorage.getItem(reportSettingsStorageKey()));
+  if (shared.reportEmail || shared.donViQuanLy) return shared;
+  if (!uid) return shared;
+  return parse(localStorage.getItem(`htvl-report-settings:${uid}`));
 }
 
-function writeLocalReportSettings(reportEmail, donViQuanLy, uid = state.user?.uid) {
-  const key = reportSettingsStorageKey(uid);
-  if (!key) return;
-  localStorage.setItem(key, JSON.stringify({ reportEmail, donViQuanLy }));
+function writeLocalReportSettings(reportEmail, donViQuanLy) {
+  localStorage.setItem(reportSettingsStorageKey(), JSON.stringify({ reportEmail, donViQuanLy }));
 }
 
 function syncReportSettingsForm() {
   const emailInput = $('#report-email');
   const orgInput = $('#report-org');
-  if (emailInput && document.activeElement !== emailInput && emailInput.value !== state.reportEmail) {
-    emailInput.value = state.reportEmail;
+  const saveBtn = $('#report-settings-save');
+  const canEdit = canEditReportSettings();
+  if (emailInput) {
+    emailInput.disabled = !canEdit;
+    if (document.activeElement !== emailInput && emailInput.value !== state.reportEmail) {
+      emailInput.value = state.reportEmail;
+    }
   }
-  if (orgInput && document.activeElement !== orgInput && orgInput.value !== state.donViQuanLy) {
-    orgInput.value = state.donViQuanLy;
+  if (orgInput) {
+    orgInput.disabled = !canEdit;
+    if (document.activeElement !== orgInput && orgInput.value !== state.donViQuanLy) {
+      orgInput.value = state.donViQuanLy;
+    }
   }
+  if (saveBtn) saveBtn.hidden = !canEdit;
 }
 
 async function saveReportSettings(event) {
   event?.preventDefault();
-  if (!state.user) {
-    toast('Cần đăng nhập để lưu');
+  if (!canEditReportSettings()) {
+    toast('Chỉ admin hoặc root được sửa');
     return;
   }
   const reportEmail = String($('#report-email')?.value || '').trim();
@@ -1679,16 +1695,43 @@ async function saveReportSettings(event) {
   }
   state.reportEmail = reportEmail;
   state.donViQuanLy = donViQuanLy;
+  state.reportSettingsFromCloud = true;
   writeLocalReportSettings(reportEmail, donViQuanLy);
   try {
-    await update(ref(db, `users/${state.user.uid}`), {
+    await update(ref(db, 'settings/report'), {
       reportEmail,
       donViQuanLy,
       updatedAt: serverTimestamp(),
+      updatedByUid: state.user.uid,
     });
     toast('Đã lưu thông tin báo cáo');
   } catch (e) {
     toast('Đã lưu trên máy này. Chưa đồng bộ được lên cloud');
+  }
+}
+
+let reportMigrateStarted = false;
+
+async function ensureSharedReportSettings() {
+  if (reportMigrateStarted || !state.user || !canEditReportSettings() || state.reportSettingsFromCloud) return;
+  reportMigrateStarted = true;
+  try {
+    const sharedSnap = await get(ref(db, 'settings/report'));
+    const shared = sharedSnap.val() || {};
+    if (String(shared.reportEmail || '').trim() || String(shared.donViQuanLy || '').trim()) return;
+    const ownSnap = await get(ref(db, `users/${state.user.uid}`));
+    const own = ownSnap.val() || {};
+    const reportEmail = String(own.reportEmail || '').trim();
+    const donViQuanLy = String(own.donViQuanLy || '').trim();
+    if (!reportEmail && !donViQuanLy) return;
+    await update(ref(db, 'settings/report'), {
+      reportEmail,
+      donViQuanLy,
+      updatedAt: serverTimestamp(),
+      updatedByUid: state.user.uid,
+    });
+  } catch {
+    reportMigrateStarted = false;
   }
 }
 
@@ -1700,16 +1743,19 @@ function bindReportSettingsListener(user) {
   const local = readLocalReportSettings(user.uid);
   state.reportEmail = local.reportEmail;
   state.donViQuanLy = local.donViQuanLy;
-  unsubReportSettings = onValue(ref(db, `users/${user.uid}`), (snap) => {
+  unsubReportSettings = onValue(ref(db, 'settings/report'), (snap) => {
     const val = snap.val() || {};
-    if (Object.prototype.hasOwnProperty.call(val, 'reportEmail')) {
+    const hasShared =
+      Object.prototype.hasOwnProperty.call(val, 'reportEmail') ||
+      Object.prototype.hasOwnProperty.call(val, 'donViQuanLy');
+    if (hasShared) {
+      state.reportSettingsFromCloud = true;
       state.reportEmail = String(val.reportEmail || '').trim();
-    }
-    if (Object.prototype.hasOwnProperty.call(val, 'donViQuanLy')) {
       state.donViQuanLy = String(val.donViQuanLy || '').trim();
+      writeLocalReportSettings(state.reportEmail, state.donViQuanLy);
     }
-    writeLocalReportSettings(state.reportEmail, state.donViQuanLy, user.uid);
     if (state.tab === 'settings') syncReportSettingsForm();
+    ensureSharedReportSettings();
   });
 }
 
@@ -1718,8 +1764,10 @@ function stopReportSettingsListener() {
     unsubReportSettings();
     unsubReportSettings = null;
   }
+  reportMigrateStarted = false;
   state.reportEmail = '';
   state.donViQuanLy = '';
+  state.reportSettingsFromCloud = false;
 }
 
 function renderAdminRoles() {
@@ -4990,6 +5038,7 @@ function bindRolesListener() {
     state.pendingBlocked = val.pendingBlocked || {};
     state.rolesReady = true;
     if (canManageUserBlocks()) bindUsersListener();
+    ensureSharedReportSettings();
     scheduleRender();
   });
 }
