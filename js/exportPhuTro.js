@@ -1,0 +1,363 @@
+/**
+ * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
+ * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
+ */
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=150';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=150';
+import { BASE, APP_VERSION } from './config.js?v=150';
+
+/** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
+const SHEET_TYPE = {
+  'Tủ phân phối điện AC': 'tu_pp_ac',
+  'Máy phát điện': 'may_phat_dien',
+  'Thiết bị chuyển đổi': 'thiet_bi_chuyen_doi',
+  'Máy nắn': 'may_nan',
+  'Bình acquy': 'binh_acquy',
+  'Thiết bị cắt lọc sét': 'thiet_bi_cat_loc_set',
+  'Điều hòa': 'dieu_hoa',
+  'Hệ thống giám sát': 'he_thong_giam_sat',
+  'Hệ thống báo cháy tự động': 'he_thong_bao_chay',
+  'Bình chữa cháy': 'binh_chua_chay',
+  'Tủ điện phân phối DC': 'tu_pp_dc',
+  'Pin mặt trời': 'he_thong_pin_mat_troi',
+};
+
+/** Header mẫu không trùng key lưu trong RTDB. */
+const FALLBACK_KEYS = {
+  hang_san_xuat_thiet_bi: ['hang_san_xuat', 'nha_san_xuat'],
+  nha_san_xuat: ['hang_san_xuat', 'hang_san_xuat_thiet_bi'],
+  hang_san_xuat: ['hang_san_xuat_thiet_bi', 'nha_san_xuat'],
+  ten: ['ten_thiet_bi', 'ten_may'],
+  ten_may: ['ten', 'ten_thiet_bi'],
+  ten_thiet_bi: ['ten', 'ten_may'],
+  ma_thiet_bi_ip: ['ip_thiet_bi'],
+  ip_thiet_bi: ['ma_thiet_bi_ip'],
+};
+
+const PLACEHOLDER =
+  /^(?:kc|k\/c|n\/?a|null|none|khong\s*co|không\s*có|—|–|-)$/i;
+
+function slug(value) {
+  return String(value || '')
+    .replace(/\(\s*\*\s*\)/g, ' ')
+    .replace(/\*/g, ' ')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function decodeXml(value) {
+  return String(value || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function colIndex(letters) {
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+function colLetter(index) {
+  let n = index;
+  let s = '';
+  while (n > 0) {
+    n -= 1;
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26);
+  }
+  return s;
+}
+
+function asText(value) {
+  if (value == null) return '';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
+  if (typeof value === 'boolean') return value ? 'Có' : 'Không';
+  if (typeof value === 'object') return '';
+  const text = String(value).trim();
+  if (!text || PLACEHOLDER.test(text)) return '';
+  return text;
+}
+
+function isRequiredHeader(text) {
+  return /\(\s*\*\s*\)/.test(text);
+}
+
+function buildFieldLookups() {
+  const byType = new Map();
+  for (const typeDef of EQUIPMENT_SCHEMA.types || []) {
+    const map = new Map();
+    for (const field of typeDef.fields || []) {
+      map.set(field.key, field.key);
+      const labelKey = slug(field.label);
+      if (labelKey && !map.has(labelKey)) map.set(labelKey, field.key);
+    }
+    byType.set(typeDef.id, map);
+  }
+  return byType;
+}
+
+const FIELD_LOOKUPS = buildFieldLookups();
+
+function resolveValue(header, device, typeId) {
+  const key = slug(header);
+  if (key === 'stt') return '';
+  const map = FIELD_LOOKUPS.get(typeId);
+  const candidates = [];
+  if (map?.has(key)) candidates.push(map.get(key));
+  candidates.push(key);
+  for (const extra of FALLBACK_KEYS[key] || []) candidates.push(extra);
+  const seen = new Set();
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    const text = asText(device?.[candidate]);
+    if (text) return text;
+  }
+  return '';
+}
+
+function cellForHeader(header, device, typeId, ctx) {
+  const key = slug(header.text);
+  if (key === 'stt') return String(ctx.stt);
+  if (key === 'ma_csht' || key.startsWith('ma_csht_')) return ctx.maCsht || '';
+  const value = resolveValue(header.text, device, typeId);
+  if (value) return value;
+  return header.required ? 'KC' : '';
+}
+
+function parseSharedStrings(xml) {
+  const out = [];
+  const siRe = /<(?:[\w]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w]+:)?si>/g;
+  const tRe = /<(?:[\w]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[\w]+:)?t>/g;
+  let match;
+  while ((match = siRe.exec(xml))) {
+    const parts = [];
+    let text;
+    tRe.lastIndex = 0;
+    while ((text = tRe.exec(match[1]))) parts.push(decodeXml(text[1]));
+    out.push(parts.join(''));
+  }
+  return out;
+}
+
+function cellText(attrs, inner, strings) {
+  const type = /(?:^|\s)t="([^"]+)"/.exec(attrs)?.[1] || '';
+  if (type === 'inlineStr') {
+    const parts = [];
+    const tRe = /<(?:[\w]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[\w]+:)?t>/g;
+    let text;
+    while ((text = tRe.exec(inner))) parts.push(decodeXml(text[1]));
+    return parts.join('');
+  }
+  const raw = /<(?:[\w]+:)?v>([\s\S]*?)<\/(?:[\w]+:)?v>/.exec(inner)?.[1];
+  if (raw == null) return '';
+  if (type === 's') return strings[Number(raw)] || '';
+  return decodeXml(raw);
+}
+
+function parseHeaderRow(sheetXml, strings) {
+  const row = sheetXml.match(
+    /<(?:[\w]+:)?row\b[^>]*\br="2"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?row>/
+  );
+  if (!row) return [];
+  const cells = [];
+  const re = /<(?:[\w]+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w]+:)?c>)/g;
+  let match;
+  while ((match = re.exec(row[1]))) {
+    const attrs = match[1] || '';
+    const inner = match[2] || '';
+    const ref = /r="([A-Z]+)(\d+)"/.exec(attrs);
+    if (!ref || ref[2] !== '2') continue;
+    const text = cellText(attrs, inner, strings).replace(/\s+/g, ' ').trim();
+    cells.push({
+      col: colIndex(ref[1]),
+      letter: ref[1],
+      text,
+      required: isRequiredHeader(text),
+      style: /(?:^|\s)s="(\d+)"/.exec(attrs)?.[1] || '',
+    });
+  }
+  cells.sort((a, b) => a.col - b.col);
+  return cells;
+}
+
+function parseSheets(workbookXml) {
+  const tags = workbookXml.match(/<(?:[\w]+:)?sheet\b[^>]*\/?>/g) || [];
+  return tags
+    .map((tag) => ({
+      name: decodeXml(/name="([^"]*)"/.exec(tag)?.[1] || ''),
+      rid: /(?:r:)?id="([^"]+)"/.exec(tag)?.[1] || '',
+    }))
+    .filter((sheet) => sheet.name && sheet.rid);
+}
+
+function parseRels(xml) {
+  const map = {};
+  const tags = xml.match(/<Relationship\b[^>]*\/?>/g) || [];
+  for (const tag of tags) {
+    const id = /Id="([^"]+)"/.exec(tag)?.[1];
+    const target = /Target="([^"]+)"/.exec(tag)?.[1];
+    if (id && target) map[id] = target;
+  }
+  return map;
+}
+
+function sheetZipPath(target) {
+  let path = String(target || '').trim().replace(/\\/g, '/');
+  if (path.startsWith('/')) path = path.slice(1);
+  if (!path.startsWith('xl/')) path = `xl/${path.replace(/^\.\//, '')}`;
+  return path;
+}
+
+function sheetPrefix(xml) {
+  const ns = /<([\w]+):sheetData\b/.exec(xml)?.[1];
+  return ns ? `${ns}:` : '';
+}
+
+function bumpDimension(xml, prefix, lastRow) {
+  const tag = `${prefix}dimension`;
+  return xml.replace(new RegExp(`(<${tag}\\b[^>]*ref=")([^"]+)(")`), (_, open, ref, close) => {
+    const m = ref.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
+    if (!m) return `${open}${ref}${close}`;
+    const endRow = Math.max(Number(m[4]), lastRow);
+    return `${open}${m[1]}${m[2]}:${m[3]}${endRow}${close}`;
+  });
+}
+
+function dataCellXml(letter, rowNumber, value, style) {
+  const ref = `${letter}${rowNumber}`;
+  const styleAttr = style ? ` s="${style}"` : '';
+  if (/^\d+$/.test(value) && letter === 'A') {
+    return `<x:c r="${ref}"${styleAttr}><x:v>${value}</x:v></x:c>`;
+  }
+  return `<x:c r="${ref}"${styleAttr} t="inlineStr"><x:is><x:t xml:space="preserve">${xmlEscape(
+    value
+  )}</x:t></x:is></x:c>`;
+}
+
+function fillSheetXml(sheetXml, headers, rows) {
+  if (!rows.length || !headers.length) return sheetXml;
+  const prefix = sheetPrefix(sheetXml);
+  const p = prefix || 'x:';
+  const lastCol = headers[headers.length - 1].col;
+  const body = rows
+    .map((values, index) => {
+      const rowNumber = index + 3;
+      const cells = headers
+        .map((header, colIndex) => {
+          const value = values[colIndex];
+          if (value == null || value === '') return '';
+          return dataCellXml(header.letter, rowNumber, value, header.style).replaceAll(
+            '<x:',
+            `<${p}`
+          ).replaceAll('</x:', `</${p}`);
+        })
+        .join('');
+      return `<${p}row r="${rowNumber}" spans="1:${lastCol}">${cells}</${p}row>`;
+    })
+    .join('');
+  const close = `</${p}sheetData>`;
+  const at = sheetXml.lastIndexOf(close);
+  if (at < 0) return sheetXml;
+  const next = `${sheetXml.slice(0, at)}${body}${sheetXml.slice(at)}`;
+  return bumpDimension(next, p, rows.length + 2);
+}
+
+function rowsForSheet(typeId, sites) {
+  const rows = [];
+  let stt = 0;
+  for (const site of sites) {
+    const devices = site?.devices?.[typeId];
+    if (!Array.isArray(devices) || !devices.length) continue;
+    for (const device of devices) {
+      if (!device || typeof device !== 'object') continue;
+      stt += 1;
+      rows.push({ stt, maCsht: String(site.maCsht || '').trim(), device });
+    }
+  }
+  return rows;
+}
+
+/**
+ * @param {Uint8Array} templateBytes
+ * @param {{ maCsht: string, devices: Record<string, object[]> }[]} sites
+ */
+export function buildPhuTroXlsx(templateBytes, sites) {
+  const files = unzipSync(templateBytes);
+  const text = (path) => strFromU8(files[path]);
+  const sharedKey = Object.keys(files).find((k) => k.replace(/\\/g, '/').endsWith('xl/sharedStrings.xml'));
+  const workbookKey = Object.keys(files).find((k) => k.replace(/\\/g, '/').endsWith('xl/workbook.xml'));
+  const relsKey = Object.keys(files).find((k) => k.replace(/\\/g, '/').endsWith('xl/_rels/workbook.xml.rels'));
+  if (!sharedKey || !workbookKey || !relsKey) {
+    throw new Error('File mẫu không đúng định dạng xlsx');
+  }
+  const strings = parseSharedStrings(text(sharedKey));
+  const sheets = parseSheets(text(workbookKey));
+  const rels = parseRels(text(relsKey));
+  const byPath = new Map(Object.keys(files).map((key) => [key.replace(/\\/g, '/'), key]));
+
+  for (const sheet of sheets) {
+    const typeId = SHEET_TYPE[sheet.name];
+    if (!typeId) continue;
+    const zipPath = sheetZipPath(rels[sheet.rid] || '');
+    const fileKey = byPath.get(zipPath);
+    if (!fileKey) continue;
+    const sheetXml = text(fileKey);
+    const headers = parseHeaderRow(sheetXml, strings);
+    if (!headers.length) continue;
+    const sourceRows = rowsForSheet(typeId, sites);
+    if (!sourceRows.length) continue;
+    const table = sourceRows.map((row) =>
+      headers.map((header) =>
+        cellForHeader(header, row.device, typeId, { stt: row.stt, maCsht: row.maCsht })
+      )
+    );
+    files[fileKey] = strToU8(fillSheetXml(sheetXml, headers, table));
+  }
+
+  return zipSync(files, { level: 6 });
+}
+
+export async function downloadPhuTroReport({ sites, filename }) {
+  const url = `${BASE}/assets/TemplatePhuTroUpdate.xlsx?v=${APP_VERSION}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Không tải được file mẫu (${res.status})`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const out = buildPhuTroXlsx(bytes, sites);
+  const blob = new Blob([out], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const stamp = exportStamp();
+  a.href = href;
+  a.download = filename || `Export_PhuTro_${stamp}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1500);
+}
+
+export function exportStamp(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}_${p(date.getHours())}${p(
+    date.getMinutes()
+  )}${p(date.getSeconds())}`;
+}

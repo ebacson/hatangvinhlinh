@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=149';
+} from './config.js?v=150';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=149';
+} from './forecast.js?v=150';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,8 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=149';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=149';
+} from './stats.js?v=150';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=150';
+import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=150';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=149';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=149';
+} from './equipment.js?v=150';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=150';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3242,67 +3243,36 @@ function filteredEquipmentSites() {
   return applyEquipmentNearestFilter(matched);
 }
 
-function exportEquipmentExcel() {
+async function exportEquipmentExcel() {
   const list = filteredEquipmentSites();
   if (!list.length) {
     toast('Không có CSHT nào để xuất');
     return;
   }
-  const sheets = [];
-
-  // Sheet danh sách CSHT (giống mục lục)
-  sheets.push({
-    name: 'Danh sách CSHT',
-    rows: [
-      ['STT', 'Mã CSHT', 'Mã trạm', 'Các mã trạm', 'Tên trạm', 'Mã khóa', 'LAT', 'LONG'],
-      ...list.map((r, i) => [
-        i + 1,
-        r.maCsht,
-        r.maTram || '',
-        (r.maTrams || []).join(', '),
-        r.tenTram || '',
-        r.site?.maKhoaTram || '',
-        r.lat,
-        r.long,
-      ]),
-    ],
-  });
-
-  // Mỗi loại thiết bị = 1 sheet (định dạng gần ex.xlsx: header + dòng thiết bị)
-  for (const typeDef of equipmentTypes()) {
-    const headers = [
-      'STT',
-      'Mã CSHT(*)',
-      'Mã trạm',
-      'Tên trạm',
-      'LAT',
-      'LONG',
-      ...typeDef.fields.map((f) => f.label),
-    ];
-    const dataRows = [];
-    let stt = 0;
-    for (const r of list) {
-      const devices = equipmentDevicesByCsht(r.maCsht)[typeDef.id] || [];
-      if (!devices.length) continue;
-      for (const d of devices) {
-        stt += 1;
-        dataRows.push([
-          stt,
-          r.maCsht,
-          r.maTram || '',
-          r.tenTram || '',
-          r.lat,
-          r.long,
-          ...typeDef.fields.map((f) => (d[f.key] != null && d[f.key] !== '' ? d[f.key] : '')),
-        ]);
-      }
-    }
-    sheets.push({ name: typeDef.title, rows: [headers, ...dataRows] });
+  const btn = $('#equipment-export-excel');
+  if (btn) btn.disabled = true;
+  toast('Đang xuất báo cáo…');
+  try {
+    const sites = list.map((r) => ({
+      maCsht: r.maCsht,
+      devices: equipmentDevicesByCsht(r.maCsht),
+    }));
+    await downloadPhuTroReport({
+      sites,
+      filename: `Export_PhuTro_${exportStamp()}.xlsx`,
+    });
+    const deviceCount = sites.reduce(
+      (sum, site) =>
+        sum + Object.values(site.devices || {}).reduce((n, rows) => n + (rows?.length || 0), 0),
+      0
+    );
+    toast(`Đã xuất ${list.length} CSHT · ${deviceCount} thiết bị`);
+  } catch (err) {
+    console.error(err);
+    toast('Không xuất được báo cáo');
+  } finally {
+    if (btn) btn.disabled = false;
   }
-
-  const stamp = new Date().toISOString().slice(0, 10);
-  downloadExcelWorkbook(sheets, `bao-cao-thiet-bi-${stamp}`);
-  toast(`Đã xuất ${list.length} CSHT · ${sheets.length} sheet`);
 }
 
 function equipmentSearchSnippet(typeDef, device) {
