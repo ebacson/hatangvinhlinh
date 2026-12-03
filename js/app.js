@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=154';
+} from './config.js?v=155';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=154';
+} from './forecast.js?v=155';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=154';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=154';
-import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=154';
+} from './stats.js?v=155';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=155';
+import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=155';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=154';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=154';
+} from './equipment.js?v=155';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=155';
 
 
 const app = initializeApp(firebaseConfig);
@@ -438,6 +438,29 @@ function groupMemberKeysFor(seed) {
   return seed?.stationKey ? [seed.stationKey] : [];
 }
 
+/**
+ * Đồng hồ giờ dùng làm mốc đổ NL / dự báo — cùng công thức với merge nhóm.
+ * Ưu tiên tổng KP đã gộp, không thấp hơn max stats từng node trong nhóm.
+ */
+function groupFuelMeterMinutes(stationKey) {
+  const grouped = findGroupedGeneratorStation(stationKey);
+  const seed = grouped || state.stations.find((s) => s.stationKey === stationKey);
+  if (!seed) return 0;
+  const members = stationsInSameGroup(seed);
+  const runSource = members.length ? members : [seed];
+  const runs =
+    runSource.length === 1
+      ? runSource[0].runs || []
+      : dedupeRuns(runSource.flatMap((m) => m.runs || []));
+  const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+  const memberTotals = runSource
+    .map((m) => toNum(m.stats?.totalRunMinutes))
+    .filter((n) => n != null);
+  const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : 0;
+  if (totalFromRuns > 0) return Math.max(totalFromRuns, maxMemberTotal || 0);
+  return maxMemberTotal || toNum(seed.stats?.totalRunMinutes) || 0;
+}
+
 /** Gộp mọi node SL/UL/3G/4G… cùng mã lõi → 1 trạm máy nổ / 1 phép tính NL. */
 function mergeGeneratorStationGroups(rawList) {
   const buckets = new Map();
@@ -468,34 +491,39 @@ function mergeGeneratorStationGroups(rawList) {
         : dedupeRuns(runSource.flatMap((m) => m.runs || []));
     const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
 
-    // Stats hiển thị / dự báo: ưu tiên tổng KP đã gộp (khớp lịch sử), không lấy max stats phình.
+    // Một đồng hồ giờ cho cả thẻ / dự báo / mốc đổ NL (tránh max nhóm lệch mốc node chính).
     let stats = { ...(primary.stats || {}) };
     const memberTotals = runSource
       .map((m) => toNum(m.stats?.totalRunMinutes))
       .filter((n) => n != null);
     const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : null;
-    const fuelTotal =
+    const meterTotal =
       totalFromRuns > 0
-        ? Math.max(totalFromRuns, maxMemberTotal || 0, toNum(stats.totalRunMinutes) || 0)
+        ? Math.max(totalFromRuns, maxMemberTotal || 0)
         : maxMemberTotal ?? toNum(stats.totalRunMinutes);
-    // Tổng trên thẻ / lịch sử ưu tiên đúng tổng KP (đồng bộ danh sách Chi tiết).
-    const displayTotal = totalFromRuns > 0 ? totalFromRuns : fuelTotal;
-    if (displayTotal != null) {
-      stats = { ...stats, totalRunMinutes: displayTotal };
+    if (meterTotal != null) {
+      stats = { ...stats, totalRunMinutes: meterTotal };
     }
     const fuelBase = toNum(primary.profile?.lastFuelTotalRunMinutes);
-    if (fuelBase != null && fuelTotal != null) {
-      stats = {
-        ...stats,
-        runMinutesSinceRefuel: Math.max(0, fuelTotal - fuelBase),
-      };
-    } else {
-      let bestSince = toNum(stats.runMinutesSinceRefuel);
-      for (const m of runSource) {
-        const a = toNum(m.stats?.runMinutesSinceRefuel);
-        if (a != null && (bestSince == null || a > bestSince)) bestSince = a;
+    if (fuelBase != null && meterTotal != null) {
+      let since = Math.max(0, meterTotal - fuelBase);
+      const primaryTotal = toNum(primary.stats?.totalRunMinutes);
+      const writtenSince = toNum(primary.stats?.runMinutesSinceRefuel);
+      // Mốc đổ từng gắn stats 1 alias; đồng hồ nhóm cao hơn nhiều trong khi node ghi since=0
+      // → coi như vừa đổ (tránh % tụt ảo kiểu VLH008 trước khi lưu lại).
+      if (
+        writtenSince === 0 &&
+        primaryTotal != null &&
+        Math.abs(fuelBase - primaryTotal) <= 5 &&
+        meterTotal - fuelBase >= 30
+      ) {
+        since = 0;
       }
-      if (bestSince != null) stats = { ...stats, runMinutesSinceRefuel: bestSince };
+      stats = { ...stats, runMinutesSinceRefuel: since };
+    } else {
+      // Chỉ tin since của node đang giữ hồ sơ NL (primary), không lấy max alias.
+      const since = toNum(primary.stats?.runMinutesSinceRefuel);
+      if (since != null) stats = { ...stats, runMinutesSinceRefuel: since };
     }
 
     const groupMembers = runSource.map((m) => m.stationKey);
@@ -2979,15 +3007,8 @@ async function saveStation() {
   if (capChanged) updates.tankCapacityLiters = capText === '' ? null : Number(capText);
 
   try {
-    const totalSnap = await new Promise((resolve, reject) => {
-      onValue(
-        ref(db, `stations/${key}/stats/totalRunMinutes`),
-        (snap) => resolve(snap.val()),
-        reject,
-        { onlyOnce: true }
-      );
-    });
-    const totalRunMinutes = toNum(totalSnap) || 0;
+    // Mốc đổ phải theo đồng hồ nhóm (KP/stats đã gộp), không lấy stats 1 alias.
+    const totalRunMinutes = groupFuelMeterMinutes(key);
 
     if (levelChanged) {
       if (levelText === '') {
@@ -3006,6 +3027,30 @@ async function saveStation() {
     if (levelChanged && levelText !== '') {
       await set(ref(db, `stations/${key}/stats/runMinutesSinceRefuel`), 0);
     }
+
+    // Một nguồn NL duy nhất trong nhóm: xóa hồ sơ NL cũ trên các alias.
+    const siblingKeys = groupMemberKeysFor(
+      findStationForUi(key) || { stationKey: key, profile: { maTram: key } }
+    ).filter((mk) => mk !== key);
+    if (siblingKeys.length) {
+      const clearFuel = {
+        lastFuelPercent: null,
+        lastFuelTotalRunMinutes: null,
+        lastFuelUpdatedAt: null,
+        fuelType: null,
+        fuelRateLitersPerHour: null,
+        tankCapacityLiters: null,
+        generatorName: null,
+        updatedAt: serverTimestamp(),
+        lastEditedBy: who,
+        lastEditedByUid: state.user.uid,
+        lastEditedAt: serverTimestamp(),
+      };
+      await Promise.all(
+        siblingKeys.map((mk) => update(ref(db, `stations/${mk}/profile`), clearFuel))
+      );
+    }
+
     const station = state.stations.find((s) => s.stationKey === key);
     const csht = String(
       updates.maCsht || station?.profile?.maCsht || ''
