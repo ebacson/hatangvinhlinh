@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=156';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=156';
-import { BASE, APP_VERSION } from './config.js?v=156';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=157';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=157';
+import { BASE, APP_VERSION } from './config.js?v=157';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -163,6 +163,9 @@ function cellForHeader(header, device, typeId, ctx) {
   if (typeId === 'may_nan' && ctx.cabinetIndex) {
     if (key === 'ma') return rectifierCode(ctx.maCsht, ctx.cabinetIndex);
     if (key === 'ten') return rectifierName(ctx.cabinetIndex, ctx.tenTram);
+  }
+  if (typeId === 'may_nan' && key === 'snmp') {
+    return asText(device?.snmp_ip) ? 'Có' : 'Không';
   }
   const fromReport = reportValue(key, ctx);
   if (fromReport) return fromReport;
