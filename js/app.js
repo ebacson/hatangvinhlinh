@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=157';
+} from './config.js?v=158';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=157';
+} from './forecast.js?v=158';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=157';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=157';
-import { downloadPhuTroReport, exportStamp } from './exportPhuTro.js?v=157';
+} from './stats.js?v=158';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=158';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=158';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=157';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=157';
+} from './equipment.js?v=158';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=158';
 
 
 const app = initializeApp(firebaseConfig);
@@ -126,6 +126,8 @@ const state = {
   equipmentKhoQuery: '',
   /** 'all' | 'nearest' */
   equipmentGeoFilter: 'all',
+  /** null = tất cả loại. Mảng id khi xuất một phần. */
+  exportTypeIds: null,
   /** Vị trí GPS hiện tại: { lat, lng, accuracy, at } | null */
   geo: null,
   geoLocating: false,
@@ -3434,12 +3436,76 @@ function filteredEquipmentSites() {
   return applyEquipmentNearestFilter(matched);
 }
 
-async function exportEquipmentExcel() {
+function exportTypeBoxes() {
+  return [...document.querySelectorAll('#export-type-list input[name="export-type"]')];
+}
+
+function selectedExportTypeIds() {
+  return exportTypeBoxes()
+    .filter((box) => box.checked)
+    .map((box) => box.value);
+}
+
+function syncExportTypePicker() {
+  const boxes = exportTypeBoxes();
+  const picked = boxes.filter((box) => box.checked).length;
+  const all = $('#export-type-all');
+  if (all) {
+    all.checked = boxes.length > 0 && picked === boxes.length;
+    all.indeterminate = picked > 0 && picked < boxes.length;
+  }
+  const go = $('#export-type-go');
+  if (go) go.disabled = picked === 0;
+}
+
+function openExportTypeSheet() {
   const list = filteredEquipmentSites();
   if (!list.length) {
     toast('Không có CSHT nào để xuất');
     return;
   }
+  const types = phuTroExportTypes();
+  const picked = Array.isArray(state.exportTypeIds) ? new Set(state.exportTypeIds) : null;
+  const host = $('#export-type-list');
+  if (!host) return;
+  host.innerHTML = types
+    .map((type) => {
+      const on = !picked || picked.has(type.id);
+      return `<label class="export-type-item">
+        <input type="checkbox" name="export-type" value="${type.id}" ${on ? 'checked' : ''} />
+        <span>${escapeHtml(type.title)}</span>
+      </label>`;
+    })
+    .join('');
+  syncExportTypePicker();
+  const backdrop = $('#export-type-backdrop');
+  const sheet = $('#export-type-sheet');
+  if (backdrop) backdrop.hidden = false;
+  if (sheet) sheet.hidden = false;
+}
+
+function closeExportTypeSheet() {
+  const backdrop = $('#export-type-backdrop');
+  const sheet = $('#export-type-sheet');
+  if (backdrop) backdrop.hidden = true;
+  if (sheet) sheet.hidden = true;
+}
+
+async function exportEquipmentExcel(typeIds) {
+  const types = phuTroExportTypes();
+  const allowed = new Set(types.map((type) => type.id));
+  const selected = [...new Set((typeIds || []).map(String))].filter((id) => allowed.has(id));
+  if (!selected.length) {
+    toast('Chọn ít nhất một loại thiết bị');
+    return;
+  }
+  const list = filteredEquipmentSites();
+  if (!list.length) {
+    toast('Không có CSHT nào để xuất');
+    return;
+  }
+  closeExportTypeSheet();
+  state.exportTypeIds = selected.length === types.length ? null : selected;
   const btn = $('#equipment-export-excel');
   if (btn) btn.disabled = true;
   toast('Đang xuất báo cáo…');
@@ -3454,13 +3520,19 @@ async function exportEquipmentExcel() {
       filename: `Export_PhuTro_${exportStamp()}.xlsx`,
       reportEmail: state.reportEmail,
       donViQuanLy: state.donViQuanLy,
+      typeIds: selected,
     });
+    const chosen = new Set(selected);
     const deviceCount = sites.reduce(
       (sum, site) =>
-        sum + Object.values(site.devices || {}).reduce((n, rows) => n + (rows?.length || 0), 0),
+        sum +
+        Object.entries(site.devices || {}).reduce(
+          (n, [typeId, rows]) => n + (chosen.has(typeId) ? rows?.length || 0 : 0),
+          0
+        ),
       0
     );
-    toast(`Đã xuất ${list.length} CSHT · ${deviceCount} thiết bị`);
+    toast(`Đã xuất ${selected.length} loại · ${deviceCount} thiết bị`);
   } catch (err) {
     console.error(err);
     toast('Không xuất được báo cáo');
@@ -4717,7 +4789,20 @@ function bindEvents() {
     onEquipmentGeoFilterChange(e.target.value || 'all');
   });
   $('#equipment-export-excel')?.addEventListener('click', () => {
-    exportEquipmentExcel();
+    openExportTypeSheet();
+  });
+  $('#export-type-close')?.addEventListener('click', closeExportTypeSheet);
+  $('#export-type-backdrop')?.addEventListener('click', closeExportTypeSheet);
+  $('#export-type-all')?.addEventListener('change', (e) => {
+    const on = e.target.checked;
+    for (const box of exportTypeBoxes()) box.checked = on;
+    e.target.indeterminate = false;
+    const go = $('#export-type-go');
+    if (go) go.disabled = !on;
+  });
+  $('#export-type-list')?.addEventListener('change', syncExportTypePicker);
+  $('#export-type-go')?.addEventListener('click', () => {
+    exportEquipmentExcel(selectedExportTypeIds());
   });
   $('#equipment-list')?.addEventListener('click', (e) => {
     const editSiteBtn = e.target.closest('[data-action="eq-site-edit"][data-csht]');

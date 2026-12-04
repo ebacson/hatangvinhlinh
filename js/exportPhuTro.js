@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=157';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=157';
-import { BASE, APP_VERSION } from './config.js?v=157';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=158';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=158';
+import { BASE, APP_VERSION } from './config.js?v=158';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -21,6 +21,19 @@ const SHEET_TYPE = {
   'Tủ điện phân phối DC': 'tu_pp_dc',
   'Pin mặt trời': 'he_thong_pin_mat_troi',
 };
+
+/** Loại thiết bị có sheet trong file mẫu, theo thứ tự sheet. */
+export function phuTroExportTypes() {
+  const titles = new Map((EQUIPMENT_SCHEMA.types || []).map((type) => [type.id, type.title]));
+  const seen = new Set();
+  const out = [];
+  for (const [sheetName, typeId] of Object.entries(SHEET_TYPE)) {
+    if (seen.has(typeId)) continue;
+    seen.add(typeId);
+    out.push({ id: typeId, title: titles.get(typeId) || sheetName });
+  }
+  return out;
+}
 
 /** Header mẫu không trùng key lưu trong RTDB. */
 const FALLBACK_KEYS = {
@@ -340,7 +353,7 @@ function rowsForSheet(typeId, sites) {
 /**
  * @param {Uint8Array} templateBytes
  * @param {{ maCsht: string, devices: Record<string, object[]> }[]} sites
- * @param {{ email?: string, donViQuanLy?: string }} [report]
+ * @param {{ email?: string, donViQuanLy?: string, typeIds?: string[] }} [report]
  */
 export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
   const files = unzipSync(templateBytes);
@@ -355,6 +368,9 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
     email: String(report.email || '').trim(),
     donViQuanLy: String(report.donViQuanLy || '').trim(),
   };
+  const selectedTypes = Array.isArray(report.typeIds)
+    ? new Set(report.typeIds.map((id) => String(id)))
+    : null;
   const strings = parseSharedStrings(text(sharedKey));
   const sheets = parseSheets(text(workbookKey));
   const rels = parseRels(text(relsKey));
@@ -362,7 +378,7 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
 
   for (const sheet of sheets) {
     const typeId = SHEET_TYPE[sheet.name];
-    if (!typeId) continue;
+    if (!typeId || (selectedTypes && !selectedTypes.has(typeId))) continue;
     const zipPath = sheetZipPath(rels[sheet.rid] || '');
     const fileKey = byPath.get(zipPath);
     if (!fileKey) continue;
@@ -389,7 +405,7 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
   return zipSync(files, { level: 6 });
 }
 
-export async function downloadPhuTroReport({ sites, filename, reportEmail, donViQuanLy }) {
+export async function downloadPhuTroReport({ sites, filename, reportEmail, donViQuanLy, typeIds }) {
   const url = `${BASE}/assets/TemplatePhuTroUpdate.xlsx?v=${APP_VERSION}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Không tải được file mẫu (${res.status})`);
@@ -397,6 +413,7 @@ export async function downloadPhuTroReport({ sites, filename, reportEmail, donVi
   const out = buildPhuTroXlsx(bytes, sites, {
     email: reportEmail,
     donViQuanLy,
+    typeIds,
   });
   const blob = new Blob([out], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

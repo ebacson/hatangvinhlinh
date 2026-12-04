@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=157" />
+    <link rel="stylesheet" href="css/app.css?v=158" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -425,6 +425,26 @@
         </button>
       </nav>
 
+      <div id="export-type-backdrop" class="export-type-backdrop" hidden></div>
+      <aside id="export-type-sheet" class="export-type-sheet" hidden aria-label="Chọn loại thiết bị xuất báo cáo">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <div class="sheet-heading">
+            <h2>Xuất báo cáo</h2>
+            <p class="sheet-sub">Chọn ít nhất một loại thiết bị</p>
+          </div>
+          <button type="button" class="sheet-close" id="export-type-close" aria-label="Đóng">✕</button>
+        </div>
+        <label class="export-type-all">
+          <input type="checkbox" id="export-type-all" checked />
+          <span>Tất cả</span>
+        </label>
+        <div id="export-type-list" class="export-type-list"></div>
+        <div class="sheet-actions">
+          <button type="button" class="btn sheet-save" id="export-type-go">Xuất</button>
+        </div>
+      </aside>
+
       <div id="sheet-backdrop" hidden></div>
       <aside id="detail-sheet" hidden aria-label="Chi tiết trạm">
         <div class="sheet-handle" aria-hidden="true"></div>
@@ -674,6 +694,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=157"></script>
+    <script type="module" src="js/app.js?v=158"></script>
   </body>
 </html>

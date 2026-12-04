@@ -1859,6 +1859,61 @@ main {
   margin-bottom: 12px;
 }
 
+.export-type-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 32, 0.45);
+  z-index: 40;
+}
+
+.export-type-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: min(86vh, 640px);
+  flex-direction: column;
+  overflow: hidden;
+  background: linear-gradient(180deg, #f7fafc 0%, #ffffff 48px);
+  border-radius: 20px 20px 0 0;
+  z-index: 41;
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -16px 48px rgba(12, 28, 48, 0.22);
+}
+
+.export-type-sheet:not([hidden]) {
+  display: flex;
+}
+
+.export-type-list {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 8px;
+}
+
+.export-type-all,
+.export-type-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 2px;
+  font-weight: 600;
+}
+
+.export-type-all {
+  border-bottom: 1px solid #e6eef5;
+  margin-bottom: 2px;
+}
+
+.export-type-all input,
+.export-type-item input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
 #sheet-backdrop {
   position: fixed;
   inset: 0;
