@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=158';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=158';
-import { BASE, APP_VERSION } from './config.js?v=158';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=159';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=159';
+import { BASE, APP_VERSION } from './config.js?v=159';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -13,6 +13,7 @@ const SHEET_TYPE = {
   'Thiết bị chuyển đổi': 'thiet_bi_chuyen_doi',
   'Máy nắn': 'may_nan',
   'Bình acquy': 'binh_acquy',
+  'Tổ acquy': 'binh_acquy',
   'Thiết bị cắt lọc sét': 'thiet_bi_cat_loc_set',
   'Điều hòa': 'dieu_hoa',
   'Hệ thống giám sát': 'he_thong_giam_sat',
@@ -169,6 +170,45 @@ function rectifierName(index, tenTram) {
   return name ? `${label} ${name}` : label;
 }
 
+function batteryVoltage(device) {
+  const raw = asText(device?.dien_ap_binh).replace(',', '.');
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Điện áp 2 V hoặc 12 V là tổ ắc quy. Điện áp khác là bình. */
+function isBatteryBank(device) {
+  const voltage = batteryVoltage(device);
+  return voltage === 2 || voltage === 12;
+}
+
+function batteryOrigin(device) {
+  const raw = asText(device?.xuat_xu);
+  const compact = raw.toUpperCase().replace(/[\s._-]+/g, '');
+  if (!raw || compact === 'VN' || compact === 'VIETNAM') return 'VIET NAM';
+  return raw;
+}
+
+function batteryTech(device) {
+  const tech = asText(device?.cong_nghe_accu).toLowerCase();
+  if (tech.includes('lith')) return 'LITHIUM';
+  if (tech.includes('acid') || tech.includes('axit')) return 'ACID';
+  if (tech.includes('gel') || tech === 'pb') return 'GEL';
+  return isBatteryBank(device) ? 'GEL' : '';
+}
+
+/** CSHT + hãng + model + thứ tự trong site, cùng kiểu tên trên file mẫu. */
+function batteryName(device, ctx) {
+  const parts = [ctx.maCsht, asText(device?.hang_san_xuat), asText(device?.model)].filter(Boolean);
+  if (ctx.batteryIndex) parts.push(String(ctx.batteryIndex));
+  return parts.join('_');
+}
+
+/** Tổ 2 V trong file mẫu luôn là 24 bình. Bình 12 V là từng bản ghi. */
+function batteryBankCount(device) {
+  return batteryVoltage(device) === 2 ? '24' : '1';
+}
+
 function cellForHeader(header, device, typeId, ctx) {
   const key = slug(header.text);
   if (key === 'stt') return String(ctx.stt);
@@ -179,6 +219,18 @@ function cellForHeader(header, device, typeId, ctx) {
   }
   if (typeId === 'may_nan' && key === 'snmp') {
     return asText(device?.snmp_ip) ? 'Có' : 'Không';
+  }
+  if (ctx.batterySheet) {
+    if (key === 'ten') return batteryName(device, ctx);
+    if (key === 'xuat_xu') return batteryOrigin(device);
+    if (key === 'chu_ky_bao_duong' || key === 'thoi_gian_bao_hanh') return '0';
+    if (ctx.batterySheet === 'binh' && key === 'noi_tro') return '0';
+    if (ctx.batterySheet === 'to') {
+      if (key === 'dung_luong_to') return asText(device?.dung_luong_binh);
+      if (key === 'so_luong_to') return batteryBankCount(device);
+      if (key === 'loai_cong_nghe') return batteryTech(device);
+      if (key === 'kieu_lap_dat') return 'DUNG';
+    }
   }
   const fromReport = reportValue(key, ctx);
   if (fromReport) return fromReport;
@@ -325,24 +377,33 @@ function fillSheetXml(sheetXml, headers, rows) {
   return bumpDimension(next, p, rows.length + 2);
 }
 
-function rowsForSheet(typeId, sites) {
+function rowsForSheet(typeId, sites, sheetName) {
+  const batterySheet = sheetName === 'Tổ acquy' ? 'to' : sheetName === 'Bình acquy' ? 'binh' : '';
   const rows = [];
   let stt = 0;
   for (const site of sites) {
     const devices = site?.devices?.[typeId];
     if (!Array.isArray(devices) || !devices.length) continue;
     let cabinetIndex = 0;
+    let batteryIndex = 0;
     const maCsht = String(site.maCsht || '').trim();
     const tenTram = String(site.tenTram || '').trim();
     for (const device of devices) {
       if (!device || typeof device !== 'object') continue;
+      if (batterySheet) {
+        const bank = isBatteryBank(device);
+        if (batterySheet === 'to' ? !bank : bank) continue;
+      }
       stt += 1;
-      cabinetIndex += 1;
+      if (typeId === 'may_nan') cabinetIndex += 1;
+      if (batterySheet) batteryIndex += 1;
       rows.push({
         stt,
         maCsht,
         tenTram,
         cabinetIndex: typeId === 'may_nan' ? cabinetIndex : 0,
+        batterySheet,
+        batteryIndex: batterySheet ? batteryIndex : 0,
         device,
       });
     }
@@ -385,7 +446,7 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
     const sheetXml = text(fileKey);
     const headers = parseHeaderRow(sheetXml, strings);
     if (!headers.length) continue;
-    const sourceRows = rowsForSheet(typeId, sites);
+    const sourceRows = rowsForSheet(typeId, sites, sheet.name);
     if (!sourceRows.length) continue;
     const table = sourceRows.map((row) =>
       headers.map((header) =>
@@ -394,6 +455,8 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
           maCsht: row.maCsht,
           tenTram: row.tenTram,
           cabinetIndex: row.cabinetIndex,
+          batterySheet: row.batterySheet,
+          batteryIndex: row.batteryIndex,
           email: reportCtx.email,
           donViQuanLy: reportCtx.donViQuanLy,
         })
