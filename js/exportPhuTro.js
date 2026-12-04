@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=161';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=161';
-import { BASE, APP_VERSION } from './config.js?v=161';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=162';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=162';
+import { BASE, APP_VERSION } from './config.js?v=162';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -241,11 +241,21 @@ function batteryBankCount(device) {
   return '';
 }
 
-/** CSHT_QTI_00001, bình thứ 2 → BAT_SET_QTI_00001_2 */
-function batteryDeviceCode(maCsht, index) {
-  const base = String(maCsht || '').trim().replace(/^CSHT_/i, '');
+/** CSHT_QTI_00001, bình thứ 2 → BAT_SET_QTI_00001_2 và BAT_QTI_00001_2 */
+function batteryCodeBase(maCsht) {
+  return String(maCsht || '').trim().replace(/^CSHT_/i, '');
+}
+
+function batterySetCode(maCsht, index) {
+  const base = batteryCodeBase(maCsht);
   if (!base || !index) return '';
   return `BAT_SET_${base}_${index}`;
+}
+
+function batteryUnitCode(maCsht, index) {
+  const base = batteryCodeBase(maCsht);
+  if (!base || !index) return '';
+  return `BAT_${base}_${index}`;
 }
 
 function cellForHeader(header, device, typeId, ctx) {
@@ -265,10 +275,15 @@ function cellForHeader(header, device, typeId, ctx) {
     if (key === 'nam_san_xuat') return batteryYear(device);
     if (key === 'chu_ky_bao_duong' || key === 'thoi_gian_bao_hanh') return '0';
     if (ctx.batterySheet === 'binh' && key === 'noi_tro') return '0';
+    if (ctx.batterySheet === 'binh' && key === 'ten_to_acquy') {
+      const stored = asText(device?.ten_to_acquy);
+      if (stored) return stored;
+      return batterySetCode(ctx.maCsht, ctx.batteryIndex);
+    }
     if (ctx.batterySheet === 'binh' && key === 'ma_thiet_bi_ip') {
       const stored = asText(device?.ma_thiet_bi_ip) || asText(device?.ip_thiet_bi);
       if (stored) return stored;
-      return batteryDeviceCode(ctx.maCsht, ctx.batteryIndex);
+      return batteryUnitCode(ctx.maCsht, ctx.batteryIndex);
     }
     if (ctx.batterySheet === 'to') {
       if (key === 'dung_luong_to') return asText(device?.dung_luong_binh);
