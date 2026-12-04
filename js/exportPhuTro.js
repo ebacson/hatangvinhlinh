@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=164';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=164';
-import { BASE, APP_VERSION } from './config.js?v=164';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=165';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=165';
+import { BASE, APP_VERSION } from './config.js?v=165';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -230,7 +230,7 @@ function batteryYear(device) {
   return '2014';
 }
 
-/** Không có số lượng: 2 V = 24 bình, 12 V = 4 bình. */
+/** Không có số lượng: 2 V = 24 bình, 12 V = 4 bình, còn lại 1 tổ. */
 function batteryBankCount(device) {
   const stored =
     asText(device?.so_luong_binh) || asText(device?.so_luong_to) || asText(device?.so_luong);
@@ -238,7 +238,7 @@ function batteryBankCount(device) {
   const voltage = batteryVoltage(device);
   if (voltage === 2) return '24';
   if (voltage === 12) return '4';
-  return '';
+  return '1';
 }
 
 /** CSHT_QTI_00001, bình thứ 2 → BAT_SET_QTI_00001_2 và BAT_QTI_00001_2 */
@@ -450,10 +450,7 @@ function rowsForSheet(typeId, sites, sheetName) {
     const tenTram = String(site.tenTram || '').trim();
     for (const device of devices) {
       if (!device || typeof device !== 'object') continue;
-      if (batterySheet) {
-        const bank = isBatteryBank(device);
-        if (batterySheet === 'to' ? !bank : bank) continue;
-      }
+      if (batterySheet === 'binh' && isBatteryBank(device)) continue;
       stt += 1;
       if (typeId === 'may_nan') cabinetIndex += 1;
       if (batterySheet) batteryIndex += 1;
