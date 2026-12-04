@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=162';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=162';
-import { BASE, APP_VERSION } from './config.js?v=162';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=163';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=163';
+import { BASE, APP_VERSION } from './config.js?v=163';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -182,10 +182,11 @@ function isBatteryBank(device) {
   return voltage === 2 || voltage === 12;
 }
 
-function batteryOrigin(device) {
+function batteryOrigin(device, sheet) {
   const raw = asText(device?.xuat_xu);
   const compact = raw.toUpperCase().replace(/[\s._-]+/g, '');
-  if (!raw || compact === 'VN' || compact === 'VIETNAM') return 'VIET NAM';
+  const vietnam = !raw || compact === 'VN' || compact === 'VIETNAM';
+  if (vietnam) return sheet === 'to' ? 'VN' : 'VIET NAM';
   return raw;
 }
 
@@ -271,7 +272,7 @@ function cellForHeader(header, device, typeId, ctx) {
   }
   if (ctx.batterySheet) {
     if (key === 'ten') return batteryName(device, ctx);
-    if (key === 'xuat_xu') return batteryOrigin(device);
+    if (key === 'xuat_xu') return batteryOrigin(device, ctx.batterySheet);
     if (key === 'nam_san_xuat') return batteryYear(device);
     if (key === 'chu_ky_bao_duong' || key === 'thoi_gian_bao_hanh') return '0';
     if (ctx.batterySheet === 'binh' && key === 'noi_tro') return '0';
