@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=159';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=159';
-import { BASE, APP_VERSION } from './config.js?v=159';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=160';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=160';
+import { BASE, APP_VERSION } from './config.js?v=160';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -204,9 +204,41 @@ function batteryName(device, ctx) {
   return parts.join('_');
 }
 
-/** Tổ 2 V trong file mẫu luôn là 24 bình. Bình 12 V là từng bản ghi. */
+function isLithium48(device) {
+  if (batteryVoltage(device) !== 48) return false;
+  const tech = asText(device?.cong_nghe_accu).toLowerCase();
+  const model = `${asText(device?.model)} ${asText(device?.chung_loai_thiet_bi)}`.toLowerCase();
+  return tech.includes('lith') || model.includes('lfp') || model.includes('lith');
+}
+
+/** AB20240099 hoặc ABC2024000001 → 2024. */
+function yearFromSerial(serial) {
+  const match = String(serial || '').match(/\d{4}/);
+  if (!match) return '';
+  const year = Number(match[0]);
+  if (year < 1990 || year > 2036) return '';
+  return match[0];
+}
+
+function batteryYear(device) {
+  const stored = asText(device?.nam_san_xuat);
+  if (stored) return stored;
+  if (isLithium48(device)) {
+    const fromSerial = yearFromSerial(device?.serial);
+    if (fromSerial) return fromSerial;
+  }
+  return '2014';
+}
+
+/** Không có số lượng: 2 V = 24 bình, 12 V = 4 bình. */
 function batteryBankCount(device) {
-  return batteryVoltage(device) === 2 ? '24' : '1';
+  const stored =
+    asText(device?.so_luong_binh) || asText(device?.so_luong_to) || asText(device?.so_luong);
+  if (stored) return stored;
+  const voltage = batteryVoltage(device);
+  if (voltage === 2) return '24';
+  if (voltage === 12) return '4';
+  return '';
 }
 
 function cellForHeader(header, device, typeId, ctx) {
@@ -223,6 +255,7 @@ function cellForHeader(header, device, typeId, ctx) {
   if (ctx.batterySheet) {
     if (key === 'ten') return batteryName(device, ctx);
     if (key === 'xuat_xu') return batteryOrigin(device);
+    if (key === 'nam_san_xuat') return batteryYear(device);
     if (key === 'chu_ky_bao_duong' || key === 'thoi_gian_bao_hanh') return '0';
     if (ctx.batterySheet === 'binh' && key === 'noi_tro') return '0';
     if (ctx.batterySheet === 'to') {
