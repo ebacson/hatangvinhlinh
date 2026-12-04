@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=155';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=155';
-import { BASE, APP_VERSION } from './config.js?v=155';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=156';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=156';
+import { BASE, APP_VERSION } from './config.js?v=156';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -142,10 +142,28 @@ function reportValue(key, ctx) {
   return '';
 }
 
+/** CSHT_QTI_00001, tủ thứ 2 → POWER_QTI_00001_2 */
+function rectifierCode(maCsht, index) {
+  const base = String(maCsht || '').trim().replace(/CSHT/gi, 'POWER');
+  if (!base || !index) return '';
+  return `${base}_${index}`;
+}
+
+/** Tủ nguồn 2 + tên site */
+function rectifierName(index, tenTram) {
+  const name = String(tenTram || '').trim();
+  const label = `Tủ nguồn ${index}`;
+  return name ? `${label} ${name}` : label;
+}
+
 function cellForHeader(header, device, typeId, ctx) {
   const key = slug(header.text);
   if (key === 'stt') return String(ctx.stt);
   if (key === 'ma_csht' || key.startsWith('ma_csht_')) return ctx.maCsht || '';
+  if (typeId === 'may_nan' && ctx.cabinetIndex) {
+    if (key === 'ma') return rectifierCode(ctx.maCsht, ctx.cabinetIndex);
+    if (key === 'ten') return rectifierName(ctx.cabinetIndex, ctx.tenTram);
+  }
   const fromReport = reportValue(key, ctx);
   if (fromReport) return fromReport;
   const value = resolveValue(header.text, device, typeId);
@@ -297,10 +315,20 @@ function rowsForSheet(typeId, sites) {
   for (const site of sites) {
     const devices = site?.devices?.[typeId];
     if (!Array.isArray(devices) || !devices.length) continue;
+    let cabinetIndex = 0;
+    const maCsht = String(site.maCsht || '').trim();
+    const tenTram = String(site.tenTram || '').trim();
     for (const device of devices) {
       if (!device || typeof device !== 'object') continue;
       stt += 1;
-      rows.push({ stt, maCsht: String(site.maCsht || '').trim(), device });
+      cabinetIndex += 1;
+      rows.push({
+        stt,
+        maCsht,
+        tenTram,
+        cabinetIndex: typeId === 'may_nan' ? cabinetIndex : 0,
+        device,
+      });
     }
   }
   return rows;
@@ -345,6 +373,8 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
         cellForHeader(header, row.device, typeId, {
           stt: row.stt,
           maCsht: row.maCsht,
+          tenTram: row.tenTram,
+          cabinetIndex: row.cabinetIndex,
           email: reportCtx.email,
           donViQuanLy: reportCtx.donViQuanLy,
         })
