@@ -841,13 +841,48 @@ main {
   font-size: 0.86rem;
 }
 
+.catalog-search-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.catalog-search-form .search-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.catalog-search-btn {
+  flex: 0 0 auto;
+  padding-inline: 14px;
+}
+
+.catalog-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.catalog-filters .stats-field {
+  min-width: 0;
+}
+
+.equipment-catalog-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
 .equipment-kho-list {
   display: grid;
   gap: 0.65rem;
   padding: 0 0 1rem;
 }
 
-.equipment-kho-card {
+.equipment-kho-card,
+.equipment-catalog-card {
   border: 1px solid var(--border, #d7e0ea);
   border-radius: 12px;
   padding: 0.75rem 0.85rem;
@@ -856,11 +891,13 @@ main {
   gap: 0.45rem;
 }
 
-.equipment-kho-card strong {
+.equipment-kho-card strong,
+.equipment-catalog-card strong {
   font-size: 0.95rem;
 }
 
-.equipment-kho-card .kho-meta {
+.equipment-kho-card .kho-meta,
+.equipment-catalog-card .kho-meta {
   color: var(--muted, #667788);
   font-size: 0.78rem;
   line-height: 1.35;
@@ -1573,6 +1610,7 @@ main {
 
 .sheet-actions-split {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

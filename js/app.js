@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=170';
+} from './config.js?v=171';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=170';
+} from './forecast.js?v=171';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=170';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=170';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=170';
+} from './stats.js?v=171';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=171';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=171';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=170';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=170';
+} from './equipment.js?v=171';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=171';
 
 
 const app = initializeApp(firebaseConfig);
@@ -123,7 +123,12 @@ const state = {
   equipmentFindQuery: '',
   /** Map id → bản ghi Kho thiết bị */
   equipmentKho: {},
-  equipmentKhoQuery: '',
+  /** Tìm trên trang Thiết bị — chỉ áp dụng khi bấm Tìm. */
+  equipmentCatalogQuery: '',
+  /** 'all' | typeId */
+  equipmentCatalogType: 'all',
+  /** 'all' | 'station' | 'kho' */
+  equipmentCatalogPlace: 'all',
   /** 'all' | 'nearest' */
   equipmentGeoFilter: 'all',
   /** null = tất cả loại. Mảng id khi xuất một phần. */
@@ -135,7 +140,7 @@ const state = {
   equipmentExpanded: {},
   /** CSHT đang mở sheet thiết bị */
   selectedCsht: null,
-  /** Xem chi tiết TB (từ tìm kiếm): { maCsht, typeId, index } */
+  /** Xem chi tiết TB: { place:'station', maCsht, typeId, index } | { place:'kho', khoId, typeId } */
   equipmentView: null,
   alertTab: 0,
   selectedKey: null,
@@ -2255,6 +2260,55 @@ function equipmentHistoryActionLabel(action) {
   return action || '—';
 }
 
+function equipmentHistoryListHtml(history) {
+  const hist = sortEquipmentHistoryEntries(history);
+  if (!hist.length) return '<li>Chưa có lịch sử</li>';
+  return hist
+    .map((h) => {
+      const where = [formatMaTram(h.maTram), h.csht].filter(Boolean).join(' · ');
+      return `<li>${escapeHtml(formatMillis(Number(h.at)))} · ${escapeHtml(
+        equipmentHistoryActionLabel(h.action)
+      )} · ${escapeHtml(h.by || '—')}${where ? ` · ${escapeHtml(where)}` : ''}${
+        h.note ? ` — ${escapeHtml(h.note)}` : ''
+      }</li>`;
+    })
+    .join('');
+}
+
+function equipmentViewFieldsHtml(typeDef, device) {
+  const rows = [];
+  for (const f of typeDef?.fields || []) {
+    const raw = device?.[f.key];
+    const val = raw == null ? '' : String(raw).trim();
+    if (!val) continue;
+    rows.push(
+      `<div class="eq-view-row"><span class="eq-view-l">${escapeHtml(f.label || f.key)}</span><span class="eq-view-v">${escapeHtml(
+        val
+      )}</span></div>`
+    );
+  }
+  if (device?.lastEditedBy || device?.lastEditedAt) {
+    rows.push(
+      `<div class="eq-view-row"><span class="eq-view-l">Cập nhật gần nhất</span><span class="eq-view-v">${escapeHtml(
+        [device.lastEditedBy, device.lastEditedAt ? formatMillis(Number(device.lastEditedAt)) : '']
+          .filter(Boolean)
+          .join(' · ')
+      )}</span></div>`
+    );
+  }
+  return rows.length ? rows.join('') : `<p class="muted tiny">Chưa có thông số kỹ thuật.</p>`;
+}
+
+function setEquipmentViewActions(place) {
+  const editBtn = $('#eq-view-edit');
+  const restoreBtn = $('#eq-view-restore');
+  const deleteBtn = $('#eq-view-delete');
+  const inKho = place === 'kho';
+  if (editBtn) editBtn.hidden = inKho;
+  if (restoreBtn) restoreBtn.hidden = !inKho;
+  if (deleteBtn) deleteBtn.hidden = !inKho || !canDeleteFromKho();
+}
+
 function openEquipmentViewSheet(maCsht, typeId, index = 0) {
   const csht = String(maCsht || '').trim();
   if (!csht || !typeId) {
@@ -2264,10 +2318,32 @@ function openEquipmentViewSheet(maCsht, typeId, index = 0) {
   state.selectedCsht = csht;
   state.selectedKey = null;
   state.equipmentView = {
+    place: 'station',
     maCsht: csht,
     typeId: String(typeId),
     index: Number.isFinite(Number(index)) ? Number(index) : 0,
   };
+  state.sheetMode = 'equipment-view';
+  equipmentDraft = null;
+  const sheet = $('#detail-sheet');
+  if (sheet) {
+    sheet.dataset.bound = '';
+    sheet.dataset.mode = 'equipment-view';
+  }
+  stopRunHistoryListener();
+  render();
+}
+
+function openKhoEquipmentView(khoId) {
+  const id = String(khoId || '').trim();
+  const row = state.equipmentKho?.[id];
+  if (!id || !row || row.status === 'restored') {
+    toast('Không tìm thấy thiết bị trong Kho');
+    return;
+  }
+  state.selectedKey = null;
+  state.selectedCsht = null;
+  state.equipmentView = { place: 'kho', khoId: id, typeId: row.typeId };
   state.sheetMode = 'equipment-view';
   equipmentDraft = null;
   const sheet = $('#detail-sheet');
@@ -2285,6 +2361,33 @@ function renderEquipmentViewPanel() {
   const fieldsEl = $('#eq-view-fields');
   const histEl = $('#eq-view-history');
   if (!view || !fieldsEl || !histEl) return;
+  if (view.place === 'kho') {
+    const row = state.equipmentKho?.[view.khoId];
+    const typeDef = equipmentTypeById(view.typeId || row?.typeId);
+    const device = row?.device;
+    setEquipmentViewActions('kho');
+    if (!row || row.status === 'restored' || !device) {
+      if (locEl) locEl.textContent = 'Không tìm thấy thiết bị trong Kho.';
+      fieldsEl.innerHTML = '';
+      histEl.innerHTML = '<li>Không có dữ liệu</li>';
+      return;
+    }
+    const from = [formatMaTram(row.fromMaTram), row.fromTenTram, row.fromCsht].filter(Boolean).join(' · ');
+    if (locEl) {
+      locEl.textContent = ['Kho', typeDef?.title, from ? `Thu hồi từ ${from}` : ''].filter(Boolean).join(' · ');
+    }
+    const reason = String(row.removeReason || '').trim();
+    let fields = equipmentViewFieldsHtml(typeDef, device);
+    if (reason) {
+      fields += `<div class="eq-view-row"><span class="eq-view-l">Lý do thu hồi</span><span class="eq-view-v">${escapeHtml(
+        reason
+      )}</span></div>`;
+    }
+    fieldsEl.innerHTML = fields;
+    histEl.innerHTML = equipmentHistoryListHtml(row.history || device.history);
+    return;
+  }
+  setEquipmentViewActions('station');
   const csht = view.maCsht;
   const site = state.equipmentByCsht?.[csht] || { maCsht: csht };
   const typeDef = equipmentTypeById(view.typeId);
@@ -2298,62 +2401,12 @@ function renderEquipmentViewPanel() {
   }
   const unit = equipmentUnitOptionLabel(view.typeId, view.index);
   if (locEl) {
-    locEl.textContent = [
-      formatMaTram(site.maTram) || csht,
-      site.tenTram,
-      csht,
-      typeDef.title,
-      unit,
-    ]
+    locEl.textContent = [formatMaTram(site.maTram) || csht, site.tenTram, csht, typeDef.title, unit]
       .filter(Boolean)
       .join(' · ');
   }
-  const rows = [];
-  for (const f of typeDef.fields || []) {
-    const raw = device[f.key];
-    const val = raw == null ? '' : String(raw).trim();
-    if (!val) continue;
-    rows.push(
-      `<div class="eq-view-row"><span class="eq-view-l">${escapeHtml(f.label || f.key)}</span><span class="eq-view-v">${escapeHtml(
-        val
-      )}</span></div>`
-    );
-  }
-  if (device.lastEditedBy || device.lastEditedAt) {
-    rows.push(
-      `<div class="eq-view-row"><span class="eq-view-l">Cập nhật gần nhất</span><span class="eq-view-v">${escapeHtml(
-        [device.lastEditedBy, device.lastEditedAt ? formatMillis(Number(device.lastEditedAt)) : '']
-          .filter(Boolean)
-          .join(' · ')
-      )}</span></div>`
-    );
-  }
-  if (device.deviceId) {
-    rows.push(
-      `<div class="eq-view-row"><span class="eq-view-l">deviceId</span><span class="eq-view-v">${escapeHtml(
-        String(device.deviceId)
-      )}</span></div>`
-    );
-  }
-  fieldsEl.innerHTML = rows.length
-    ? rows.join('')
-    : `<p class="muted tiny">Chưa có thông số kỹ thuật.</p>`;
-
-  const hist = sortEquipmentHistoryEntries(device.history);
-  if (!hist.length) {
-    histEl.innerHTML = '<li>Chưa có lịch sử</li>';
-  } else {
-    histEl.innerHTML = hist
-      .map((h) => {
-        const where = [formatMaTram(h.maTram), h.csht].filter(Boolean).join(' · ');
-        return `<li>${escapeHtml(formatMillis(Number(h.at)))} · ${escapeHtml(
-          equipmentHistoryActionLabel(h.action)
-        )} · ${escapeHtml(h.by || '—')}${where ? ` · ${escapeHtml(where)}` : ''}${
-          h.note ? ` — ${escapeHtml(h.note)}` : ''
-        }</li>`;
-      })
-      .join('');
-  }
+  fieldsEl.innerHTML = equipmentViewFieldsHtml(typeDef, device);
+  histEl.innerHTML = equipmentHistoryListHtml(device.history);
 }
 
 function fillEquipmentSiteForm(site = null) {
@@ -2581,8 +2634,11 @@ function renderDetail() {
     return;
   }
   if (isEquipmentView) {
-    const csht = (state.selectedCsht || state.equipmentView?.maCsht || '').trim();
-    if (!csht || !state.equipmentView) {
+    const view = state.equipmentView;
+    const isKhoView = view?.place === 'kho';
+    const csht = (state.selectedCsht || view?.maCsht || '').trim();
+    const khoRow = isKhoView ? state.equipmentKho?.[view.khoId] : null;
+    if (!view || (isKhoView ? !khoRow || khoRow.status === 'restored' : !csht)) {
       state.sheetMode = null;
       state.equipmentView = null;
       sheet.hidden = true;
@@ -2601,25 +2657,32 @@ function renderDetail() {
     sheet.setAttribute('aria-label', 'Chi tiết thiết bị');
     const badge = $('#detail-mode-badge');
     if (badge) {
-      badge.textContent = 'Chi tiết TB';
-      badge.classList.toggle('is-history', false);
+      badge.textContent = isKhoView ? 'Lịch sử' : 'Chi tiết TB';
+      badge.classList.toggle('is-history', isKhoView);
       badge.classList.toggle('is-lock', false);
       badge.classList.toggle('is-equipment', true);
       badge.classList.toggle('is-station', false);
     }
-    const site = state.equipmentByCsht[csht] || { maCsht: csht };
-    const typeDef = equipmentTypeById(state.equipmentView.typeId);
-    $('#detail-title').textContent = formatMaTram(site.maTram) || csht;
-    $('#detail-subtitle').textContent =
-      [
-        typeDef?.title,
-        equipmentUnitOptionLabel(state.equipmentView.typeId, state.equipmentView.index),
-        site.tenTram,
-        csht,
-      ]
-        .filter(Boolean)
-        .join(' · ') || '—';
-    sheet.dataset.key = csht;
+    const typeDef = equipmentTypeById(view.typeId);
+    if (isKhoView) {
+      const snippet = equipmentKhoSnippet(typeDef, khoRow.device);
+      $('#detail-title').textContent = typeDef?.title || 'Thiết bị';
+      $('#detail-subtitle').textContent = snippet || 'Kho';
+      sheet.dataset.key = view.khoId;
+    } else {
+      const site = state.equipmentByCsht[csht] || { maCsht: csht };
+      $('#detail-title').textContent = formatMaTram(site.maTram) || csht;
+      $('#detail-subtitle').textContent =
+        [
+          typeDef?.title,
+          equipmentUnitOptionLabel(view.typeId, view.index),
+          site.tenTram,
+          csht,
+        ]
+          .filter(Boolean)
+          .join(' · ') || '—';
+      sheet.dataset.key = csht;
+    }
     sheet.dataset.mode = 'equipment-view';
     sheet.dataset.bound = '1';
     renderEquipmentViewPanel();
@@ -3684,20 +3747,89 @@ function searchEquipmentDevices(query) {
   return { hits: hits.slice(0, 80), total: hits.length };
 }
 
-function filteredKhoItems() {
-  const q = state.equipmentKhoQuery.trim().toLowerCase();
-  const rows = Object.entries(state.equipmentKho || {})
-    .map(([id, row]) => ({ id, ...(row || {}) }))
-    .filter((r) => r.status !== 'restored');
-  rows.sort((a, b) => Number(b.removedAt || 0) - Number(a.removedAt || 0));
-  if (!q) return rows;
-  return rows.filter((r) => {
-    const typeDef = equipmentTypeById(r.typeId);
-    const snippet = equipmentKhoSnippet(typeDef, r.device);
-    const hay = `${r.typeId} ${typeDef?.title || ''} ${snippet} ${r.fromCsht || ''} ${
-      r.fromMaTram || ''
-    } ${r.fromTenTram || ''} ${r.removedBy || ''}`.toLowerCase();
-    return hay.includes(q);
+function equipmentCatalogHaystack(typeDef, device, extra) {
+  const parts = (typeDef?.fields || [])
+    .map((f) => device?.[f.key])
+    .filter((v) => v != null && String(v).trim() !== '');
+  return `${typeDef?.title || ''} ${typeDef?.id || ''} ${parts.join(' ')} ${extra || ''}`
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function collectEquipmentCatalog() {
+  const items = [];
+  for (const [csht, site] of Object.entries(state.equipmentByCsht || {})) {
+    if (!site) continue;
+    const norm = normalizeEquipment(site);
+    const placeLabel = [formatMaTram(site.maTram), site.tenTram].filter(Boolean).join(' · ') || csht;
+    for (const typeDef of equipmentTypes()) {
+      const devices = norm[typeDef.id] || [];
+      devices.forEach((device, index) => {
+        const snippet = equipmentKhoSnippet(typeDef, device);
+        items.push({
+          place: 'station',
+          csht,
+          typeId: typeDef.id,
+          typeTitle: typeDef.title,
+          index,
+          device,
+          snippet,
+          placeLabel,
+          hay: equipmentCatalogHaystack(
+            typeDef,
+            device,
+            `${placeLabel} ${csht} ${site.maTram || ''} ${site.tenTram || ''}`
+          ),
+        });
+      });
+    }
+  }
+  for (const [id, row] of Object.entries(state.equipmentKho || {})) {
+    if (!row || row.status === 'restored' || !row.device) continue;
+    const typeDef = equipmentTypeById(row.typeId);
+    const snippet = equipmentKhoSnippet(typeDef, row.device);
+    const from = [formatMaTram(row.fromMaTram), row.fromTenTram].filter(Boolean).join(' · ');
+    items.push({
+      place: 'kho',
+      khoId: id,
+      typeId: row.typeId,
+      typeTitle: typeDef?.title || row.typeId || 'Thiết bị',
+      device: row.device,
+      snippet,
+      placeLabel: from ? `Kho · thu hồi từ ${from}` : 'Kho',
+      hay: equipmentCatalogHaystack(
+        typeDef,
+        row.device,
+        `kho ${row.fromCsht || ''} ${row.fromMaTram || ''} ${row.fromTenTram || ''} ${row.removedBy || ''} ${
+          row.removeReason || ''
+        }`
+      ),
+    });
+  }
+  items.sort((a, b) => {
+    const byPlace = a.placeLabel.localeCompare(b.placeLabel, 'vi');
+    if (byPlace) return byPlace;
+    const byType = a.typeTitle.localeCompare(b.typeTitle, 'vi');
+    if (byType) return byType;
+    return a.snippet.localeCompare(b.snippet, 'vi');
+  });
+  return items;
+}
+
+function filteredEquipmentCatalog() {
+  const typeId = state.equipmentCatalogType || 'all';
+  const place = state.equipmentCatalogPlace || 'all';
+  const q = String(state.equipmentCatalogQuery || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  const qCompact = q.replace(/\s+/g, '');
+  return collectEquipmentCatalog().filter((item) => {
+    if (typeId !== 'all' && item.typeId !== typeId) return false;
+    if (place !== 'all' && item.place !== place) return false;
+    if (!q) return true;
+    const hay = item.hay.replace(/\s+/g, ' ');
+    return hay.includes(q) || hay.replace(/\s+/g, '').includes(qCompact);
   });
 }
 
@@ -3705,19 +3837,48 @@ function canDeleteFromKho() {
   return isPrivilegedUser();
 }
 
+function ensureEquipmentCatalogTypeOptions() {
+  const sel = $('#equipment-catalog-type');
+  if (!sel || sel.dataset.ready === '1') return;
+  const current = state.equipmentCatalogType || 'all';
+  sel.innerHTML =
+    `<option value="all">Tất cả loại</option>` +
+    equipmentTypes()
+      .map((t) => `<option value="${escapeAttr(t.id)}">${escapeHtml(t.title)}</option>`)
+      .join('');
+  sel.value = equipmentTypes().some((t) => t.id === current) || current === 'all' ? current : 'all';
+  sel.dataset.ready = '1';
+}
+
 function renderEquipmentKho() {
-  const input = $('#equipment-kho-search');
-  if (input && document.activeElement !== input && input.value !== state.equipmentKhoQuery) {
-    input.value = state.equipmentKhoQuery;
+  ensureEquipmentCatalogTypeOptions();
+  const input = $('#equipment-catalog-search');
+  if (input && document.activeElement !== input && input.value !== state.equipmentCatalogQuery) {
+    input.value = state.equipmentCatalogQuery;
   }
-  const rows = filteredKhoItems();
-  const summary = $('#equipment-kho-summary');
+  const typeSel = $('#equipment-catalog-type');
+  if (typeSel && typeSel.value !== state.equipmentCatalogType) typeSel.value = state.equipmentCatalogType;
+  const placeSel = $('#equipment-catalog-place');
+  if (placeSel && placeSel.value !== state.equipmentCatalogPlace) placeSel.value = state.equipmentCatalogPlace;
+  const rows = filteredEquipmentCatalog();
+  const summary = $('#equipment-catalog-summary');
   if (summary) {
     summary.hidden = false;
-    summary.textContent = rows.length ? `${rows.length} thiết bị trong Kho` : '0 thiết bị';
+    const typeTitle =
+      state.equipmentCatalogType === 'all'
+        ? ''
+        : equipmentTypeById(state.equipmentCatalogType)?.title || '';
+    const placeTitle =
+      state.equipmentCatalogPlace === 'kho'
+        ? 'trong Kho'
+        : state.equipmentCatalogPlace === 'station'
+          ? 'trên trạm'
+          : '';
+    const bits = [`${rows.length} thiết bị`, placeTitle, typeTitle].filter(Boolean);
+    summary.textContent = bits.join(' · ');
   }
-  const empty = $('#equipment-kho-empty');
-  const root = $('#equipment-kho-list');
+  const empty = $('#equipment-catalog-empty');
+  const root = $('#equipment-catalog-list');
   if (!root) return;
   if (!rows.length) {
     root.innerHTML = '';
@@ -3725,59 +3886,19 @@ function renderEquipmentKho() {
     return;
   }
   if (empty) empty.hidden = true;
-  const canDelete = canDeleteFromKho();
   root.innerHTML = rows
-    .map((r) => {
-      const typeDef = equipmentTypeById(r.typeId);
-      const title = typeDef?.title || r.typeId || 'Thiết bị';
-      const snippet = equipmentKhoSnippet(typeDef, r.device);
-      const from = [formatMaTram(r.fromMaTram), r.fromTenTram].filter(Boolean).join(' · ');
-      const when = r.removedAt ? formatMillis(Number(r.removedAt)) : '—';
-      const reason = String(r.removeReason || '').trim();
-      const hist = sortEquipmentHistoryEntries(r.history || r.device?.history)
-        .slice(0, 8)
-        .map((h) => {
-          const action =
-            h.action === 'moved_to_kho'
-              ? 'Thu hồi'
-              : h.action === 'restored'
-                ? 'Điều chuyển'
-                : h.action === 'created'
-                  ? 'Thêm'
-                  : h.action === 'updated'
-                    ? 'Sửa'
-                    : h.action === 'deleted'
-                      ? 'Xóa'
-                      : h.action || '—';
-          return `<li>${escapeHtml(formatMillis(Number(h.at)))} · ${escapeHtml(action)} · ${escapeHtml(
-            h.by || '—'
-          )}${h.note ? ` — ${escapeHtml(h.note)}` : ''}</li>`;
-        })
-        .join('');
-      const deleteBtn = canDelete
-        ? `<button type="button" class="btn-text danger" data-action="kho-delete" data-kho-id="${escapeAttr(
-            r.id
-          )}">Xóa</button>`
-        : '';
-      return `<article class="equipment-kho-card" data-kho-id="${escapeAttr(r.id)}">
-        <strong>${escapeHtml(title)}</strong>
-        <div class="kho-meta">${escapeHtml(snippet)}</div>
-        <div class="kho-meta">${escapeHtml(from || 'Thu hồi')} · ${escapeHtml(when)} · ${escapeHtml(
-          r.removedBy || '—'
-        )}</div>
-        ${
-          reason
-            ? `<div class="kho-meta"><strong>Lý do:</strong> ${escapeHtml(reason)}</div>`
-            : ''
-        }
-        ${hist ? `<ul class="kho-history">${hist}</ul>` : `<p class="kho-meta">Chưa có lịch sử chi tiết</p>`}
-        <div class="kho-actions">
-          <button type="button" class="btn-outline station-action-btn" data-action="kho-restore" data-kho-id="${escapeAttr(
-            r.id
-          )}">Điều chuyển</button>
-          ${deleteBtn}
-        </div>
-      </article>`;
+    .map((item) => {
+      const attrs =
+        item.place === 'kho'
+          ? `data-catalog-place="kho" data-kho-id="${escapeAttr(item.khoId)}"`
+          : `data-catalog-place="station" data-csht="${escapeAttr(item.csht)}" data-type-id="${escapeAttr(
+              item.typeId
+            )}" data-index="${item.index}"`;
+      return `<button type="button" class="equipment-catalog-card" ${attrs}>
+        <strong>${escapeHtml(item.typeTitle)}</strong>
+        <span class="kho-meta">${escapeHtml(item.snippet)}</span>
+        <span class="kho-meta">${escapeHtml(item.placeLabel)}</span>
+      </button>`;
     })
     .join('');
 }
@@ -4805,19 +4926,31 @@ function bindEvents() {
       saveEquipmentSiteForm();
     }
   });
-  $('#equipment-kho-search')?.addEventListener('input', (e) => {
-    state.equipmentKhoQuery = e.target.value;
+  $('#equipment-catalog-search-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    state.equipmentCatalogQuery = $('#equipment-catalog-search')?.value || '';
     renderEquipmentKho();
   });
-  $('#equipment-kho-list')?.addEventListener('click', (e) => {
-    const delBtn = e.target.closest('[data-action="kho-delete"][data-kho-id]');
-    if (delBtn) {
-      deleteKhoDevice(delBtn.dataset.khoId);
+  $('#equipment-catalog-type')?.addEventListener('change', (e) => {
+    state.equipmentCatalogType = e.target.value || 'all';
+    renderEquipmentKho();
+  });
+  $('#equipment-catalog-place')?.addEventListener('change', (e) => {
+    state.equipmentCatalogPlace = e.target.value || 'all';
+    renderEquipmentKho();
+  });
+  $('#equipment-catalog-list')?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-catalog-place]');
+    if (!card) return;
+    if (card.dataset.catalogPlace === 'kho') {
+      openKhoEquipmentView(card.dataset.khoId);
       return;
     }
-    const btn = e.target.closest('[data-action="kho-restore"][data-kho-id]');
-    if (!btn) return;
-    const khoId = btn.dataset.khoId;
+    openEquipmentViewSheet(card.dataset.csht, card.dataset.typeId, Number(card.dataset.index));
+  });
+  $('#eq-view-restore')?.addEventListener('click', () => {
+    const khoId = state.equipmentView?.khoId;
+    if (!khoId) return;
     const entered = prompt('Nhập mã CSHT đã có để điều chuyển (vd. CSHT_QTI_00001):', '');
     if (entered == null) return;
     const csht = resolveExistingEquipmentCsht(entered);
@@ -4829,6 +4962,10 @@ function bindEvents() {
     const label = formatMaTram(site?.maTram) || csht;
     if (!confirm(`Điều chuyển thiết bị về ${label}?`)) return;
     restoreKhoDevice(khoId, csht);
+  });
+  $('#eq-view-delete')?.addEventListener('click', () => {
+    const khoId = state.equipmentView?.khoId;
+    if (khoId) deleteKhoDevice(khoId);
   });
   $('#equipment-find-input')?.addEventListener('input', (e) => {
     state.equipmentFindQuery = e.target.value;

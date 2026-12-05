@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=170" />
+    <link rel="stylesheet" href="css/app.css?v=171" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -260,28 +260,45 @@
 
         <section class="panel" data-panel="kho" hidden>
           <div class="stations-toolbar equipment-toolbar">
-            <label class="search-wrap" for="equipment-kho-search">
-              <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
-                <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-              <input
-                id="equipment-kho-search"
-                class="search"
-                type="search"
-                placeholder="Tìm trong Kho: serial, CSHT cũ, loại…"
-                autocomplete="off"
-              />
-            </label>
-            <div class="equipment-toolbar-row">
-              <div id="equipment-kho-summary" class="stations-summary" hidden></div>
+            <form id="equipment-catalog-search-form" class="catalog-search-form">
+              <label class="search-wrap" for="equipment-catalog-search">
+                <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <input
+                  id="equipment-catalog-search"
+                  class="search"
+                  type="search"
+                  placeholder="Serial, hãng, model, trạm…"
+                  autocomplete="off"
+                />
+              </label>
+              <button type="submit" class="btn catalog-search-btn" id="equipment-catalog-search-btn">Tìm</button>
+            </form>
+            <div class="catalog-filters">
+              <label class="stats-field">
+                <span>Loại thiết bị</span>
+                <select id="equipment-catalog-type">
+                  <option value="all">Tất cả loại</option>
+                </select>
+              </label>
+              <label class="stats-field">
+                <span>Kho</span>
+                <select id="equipment-catalog-place">
+                  <option value="all">Tất cả</option>
+                  <option value="station">Trên trạm</option>
+                  <option value="kho">Trong Kho</option>
+                </select>
+              </label>
             </div>
+            <div id="equipment-catalog-summary" class="stations-summary" hidden></div>
           </div>
-          <div id="equipment-kho-empty" class="empty empty-stations" hidden>
-            <p class="empty-title">Kho trống</p>
-            <p class="muted">Thiết bị thu hồi khỏi CSHT sẽ nằm ở đây.</p>
+          <div id="equipment-catalog-empty" class="empty empty-stations" hidden>
+            <p class="empty-title">Không có thiết bị</p>
+            <p class="muted">Đổi bộ lọc hoặc từ khóa tìm kiếm.</p>
           </div>
-          <div id="equipment-kho-list" class="equipment-kho-list"></div>
+          <div id="equipment-catalog-list" class="equipment-kho-list"></div>
         </section>
 
         <section class="panel" data-panel="stats" hidden>
@@ -412,8 +429,8 @@
           Trạm
         </button>
         <button type="button" class="nav-btn" data-tab="kho">
-          <span class="icon" aria-hidden="true">📦</span>
-          Kho
+          <span class="icon" aria-hidden="true">🔧</span>
+          Thiết bị
         </button>
         <button type="button" class="nav-btn" data-tab="stats">
           <span class="icon" aria-hidden="true">📊</span>
@@ -580,6 +597,8 @@
           </section>
           <div class="sheet-actions sheet-actions-split">
             <button type="button" class="btn-outline" id="eq-view-edit">Sửa thiết bị</button>
+            <button type="button" class="btn-outline" id="eq-view-restore" hidden>Điều chuyển</button>
+            <button type="button" class="btn-text danger" id="eq-view-delete" hidden>Xóa khỏi Kho</button>
             <button type="button" class="btn sheet-save" id="eq-view-close">Đóng</button>
           </div>
         </div>
@@ -694,6 +713,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=170"></script>
+    <script type="module" src="js/app.js?v=171"></script>
   </body>
 </html>
