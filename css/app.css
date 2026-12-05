@@ -863,6 +863,17 @@ main {
   gap: 8px;
 }
 
+.catalog-export-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.catalog-export-row .stations-summary {
+  margin: 0;
+}
+
 .catalog-filters .stats-field {
   min-width: 0;
 }

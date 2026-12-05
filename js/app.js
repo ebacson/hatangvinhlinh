@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=172';
+} from './config.js?v=173';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=172';
+} from './forecast.js?v=173';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=172';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=172';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=172';
+} from './stats.js?v=173';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=173';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=173';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -79,8 +79,8 @@ import {
   equipmentKhoSnippet,
   equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=172';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=172';
+} from './equipment.js?v=173';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=173';
 
 
 const app = initializeApp(firebaseConfig);
@@ -120,8 +120,6 @@ const state = {
   stations: [],
   query: '',
   equipmentQuery: '',
-  equipmentFindOpen: false,
-  equipmentFindQuery: '',
   /** Map id → bản ghi Kho thiết bị */
   equipmentKho: {},
   /** Tìm trên trang Thiết bị — chỉ áp dụng khi bấm Tìm. */
@@ -1007,12 +1005,7 @@ function render() {
   if (state.tab === 'equipment') {
     const addCshtBtn = $('#equipment-add-csht-btn');
     if (addCshtBtn) addCshtBtn.hidden = !canManageStations();
-    if (!sheetOpen || state.sheetMode === 'lock') {
-      renderEquipmentList();
-      renderEquipmentFind();
-    } else if (state.equipmentFindOpen && state.sheetMode !== 'equipment') {
-      renderEquipmentFind();
-    }
+    if (!sheetOpen || state.sheetMode === 'lock') renderEquipmentList();
   }
   if (state.tab === 'kho') renderEquipmentKho();
   if (state.tab === 'stats' && canViewStats()) renderStats();
@@ -3529,8 +3522,8 @@ function renderEquipmentInventoryHtml(site, maCsht) {
   return `<div class="eq-inventory">${blocks.join('')}</div>`;
 }
 
-function filteredEquipmentSites() {
-  const q = state.equipmentQuery.trim().toLowerCase();
+function filteredEquipmentSites(opts = {}) {
+  const q = opts.all ? '' : state.equipmentQuery.trim().toLowerCase();
   const rows = Object.entries(state.equipmentByCsht || {}).map(([maCsht, site]) => {
     const maTrams = Array.isArray(site?.maTrams)
       ? [...new Set(site.maTrams.filter(Boolean).map((x) => formatMaTram(x)).filter(Boolean))]
@@ -3557,6 +3550,7 @@ function filteredEquipmentSites() {
         const hay = `${r.maCsht} ${r.maTram} ${r.maTrams.join(' ')} ${r.tenTram} ${khoa}`.toLowerCase();
         return hay.includes(q);
       });
+  if (opts.all) return matched;
   return applyEquipmentNearestFilter(matched);
 }
 
@@ -3583,7 +3577,7 @@ function syncExportTypePicker() {
 }
 
 function openExportTypeSheet() {
-  const list = filteredEquipmentSites();
+  const list = filteredEquipmentSites({ all: true });
   if (!list.length) {
     toast('Không có CSHT nào để xuất');
     return;
@@ -3623,7 +3617,7 @@ async function exportEquipmentExcel(typeIds) {
     toast('Chọn ít nhất một loại thiết bị');
     return;
   }
-  const list = filteredEquipmentSites();
+  const list = filteredEquipmentSites({ all: true });
   if (!list.length) {
     toast('Không có CSHT nào để xuất');
     return;
@@ -3663,89 +3657,6 @@ async function exportEquipmentExcel(typeIds) {
   } finally {
     if (btn) btn.disabled = false;
   }
-}
-
-function equipmentSearchSnippet(typeDef, device) {
-  const serial = String(device?.serial || device?.serial_dan_lanh || device?.serial_dan_nong || '').trim();
-  const brand = String(
-    device?.hang_san_xuat || device?.hang_san_xuat_thiet_bi || device?.nha_san_xuat || ''
-  ).trim();
-  const model = String(device?.model || '').trim();
-  return [brand, model, serial].filter(Boolean).join(' · ') || 'Chưa có thông số';
-}
-
-function equipmentSearchScore(query, qCompact, typeDef, device, site, maCsht) {
-  const serial = String(
-    device?.serial || device?.serial_dan_lanh || device?.serial_dan_nong || ''
-  )
-    .trim()
-    .toLowerCase();
-  const serialCompact = serial.replace(/\s+/g, '');
-  const brand = String(
-    device?.hang_san_xuat || device?.hang_san_xuat_thiet_bi || device?.nha_san_xuat || ''
-  )
-    .trim()
-    .toLowerCase();
-  const model = String(device?.model || '')
-    .trim()
-    .toLowerCase();
-  const maTram = String(formatMaTram(site?.maTram) || '').toLowerCase();
-  const ten = String(site?.tenTram || '').toLowerCase();
-  const csht = String(maCsht || '').toLowerCase();
-
-  let score = 0;
-  if (serialCompact && serialCompact === qCompact) score += 1000;
-  else if (serialCompact && serialCompact.includes(qCompact)) score += 600;
-  else if (serial && serial.includes(query)) score += 500;
-  if (model && (model === query || model.replace(/\s+/g, '') === qCompact)) score += 300;
-  else if (model && (model.includes(query) || model.replace(/\s+/g, '').includes(qCompact))) score += 180;
-  if (brand && (brand === query || brand.includes(query))) score += 120;
-  if (maTram && (maTram.includes(query) || maTram.replace(/\s+/g, '').includes(qCompact))) score += 90;
-  if (csht && csht.includes(query)) score += 70;
-  if (ten && ten.includes(query)) score += 40;
-  if (String(typeDef?.title || '')
-    .toLowerCase()
-    .includes(query)) {
-    score += 20;
-  }
-  return score;
-}
-
-function searchEquipmentDevices(query) {
-  const q = String(query || '').trim().toLowerCase();
-  const qCompact = q.replace(/\s+/g, '');
-  if (qCompact.length < 2) return { hits: [], total: 0 };
-  const hits = [];
-  for (const [maCsht, site] of Object.entries(state.equipmentByCsht || {})) {
-    const siteBlob = `${maCsht} ${site?.maTram || ''} ${(site?.maTrams || []).join(' ')} ${
-      site?.tenTram || ''
-    }`.toLowerCase();
-    const siteCompact = siteBlob.replace(/\s+/g, '');
-    const norm = normalizeEquipment(site);
-    for (const typeDef of equipmentTypes()) {
-      const devices = norm[typeDef.id] || [];
-      devices.forEach((device, index) => {
-        const parts = (typeDef.fields || [])
-          .map((f) => device?.[f.key])
-          .filter((v) => v != null && String(v).trim() !== '');
-        const blob = `${typeDef.title} ${parts.join(' ')} ${siteBlob}`.toLowerCase();
-        const compact = blob.replace(/\s+/g, '');
-        if (!blob.includes(q) && !compact.includes(qCompact) && !siteCompact.includes(qCompact)) {
-          return;
-        }
-        const score = equipmentSearchScore(q, qCompact, typeDef, device, site, maCsht);
-        hits.push({ maCsht, site, typeDef, index, device, score });
-      });
-    }
-  }
-  // Rank by relevance first — tránh slice(0, N) sau sort mã trạm chỉ còn GLH (G < V).
-  hits.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    const ac = formatMaTram(a.site?.maTram) || a.maCsht;
-    const bc = formatMaTram(b.site?.maTram) || b.maCsht;
-    return ac.localeCompare(bc, 'vi') || a.typeDef.title.localeCompare(b.typeDef.title, 'vi') || a.index - b.index;
-  });
-  return { hits: hits.slice(0, 80), total: hits.length };
 }
 
 function equipmentCatalogHaystack(typeDef, device, extra) {
@@ -3902,52 +3813,6 @@ function renderEquipmentKho() {
       </button>`;
     })
     .join('');
-}
-
-function renderEquipmentFind() {
-  const panel = $('#equipment-find');
-  const btn = $('#equipment-find-btn');
-  if (btn) btn.classList.toggle('is-active', !!state.equipmentFindOpen);
-  if (!panel) return;
-  panel.hidden = !state.equipmentFindOpen;
-  if (!state.equipmentFindOpen) return;
-  const input = $('#equipment-find-input');
-  if (input && document.activeElement !== input && input.value !== state.equipmentFindQuery) {
-    input.value = state.equipmentFindQuery;
-  }
-  const results = $('#equipment-find-results');
-  if (!results) return;
-  const q = state.equipmentFindQuery.trim();
-  if (q.replace(/\s+/g, '').length < 2) {
-    results.innerHTML = `<p class="muted tiny">Nhập ít nhất 2 ký tự: serial, hãng hoặc model.</p>`;
-    return;
-  }
-  const { hits, total } = searchEquipmentDevices(q);
-  if (!hits.length) {
-    results.innerHTML = `<p class="muted tiny">Không thấy thiết bị khớp.</p>`;
-    return;
-  }
-  const more =
-    total > hits.length
-      ? `<p class="muted tiny">Hiển thị ${hits.length}/${total} — gõ serial/mã trạm cụ thể hơn để hẹp kết quả.</p>`
-      : `<p class="muted tiny">${total} kết quả</p>`;
-  results.innerHTML =
-    more +
-    hits
-      .map((hit) => {
-        const code = formatMaTram(hit.site?.maTram) || hit.maCsht;
-        const name = hit.site?.tenTram ? ` · ${hit.site.tenTram}` : '';
-        const snippet = equipmentSearchSnippet(hit.typeDef, hit.device);
-        return `<button type="button" class="equipment-find-hit" data-find-csht="${escapeAttr(
-          hit.maCsht
-        )}" data-find-type="${escapeAttr(hit.typeDef.id)}" data-find-index="${hit.index}">
-        <strong>${escapeHtml(code)}${escapeHtml(name)}</strong>
-        <span>${escapeHtml(hit.typeDef.title)} · ${escapeHtml(equipmentUnitOptionLabel(hit.typeDef.id, hit.index))} · ${escapeHtml(
-          snippet
-        )}</span>
-      </button>`;
-      })
-      .join('');
 }
 
 function renderEquipmentList() {
@@ -4910,11 +4775,6 @@ function bindEvents() {
     state.equipmentQuery = e.target.value;
     renderEquipmentList();
   });
-  $('#equipment-find-btn')?.addEventListener('click', () => {
-    state.equipmentFindOpen = !state.equipmentFindOpen;
-    render();
-    if (state.equipmentFindOpen) $('#equipment-find-input')?.focus();
-  });
   $('#equipment-add-csht-btn')?.addEventListener('click', () => {
     openCreateEquipmentSiteSheet();
   });
@@ -4967,15 +4827,6 @@ function bindEvents() {
   $('#eq-view-delete')?.addEventListener('click', () => {
     const khoId = state.equipmentView?.khoId;
     if (khoId) deleteKhoDevice(khoId);
-  });
-  $('#equipment-find-input')?.addEventListener('input', (e) => {
-    state.equipmentFindQuery = e.target.value;
-    renderEquipmentFind();
-  });
-  $('#equipment-find-results')?.addEventListener('click', (e) => {
-    const hit = e.target.closest('[data-find-csht]');
-    if (!hit) return;
-    openEquipmentViewSheet(hit.dataset.findCsht, hit.dataset.findType, Number(hit.dataset.findIndex));
   });
   $('#eq-view-close')?.addEventListener('click', () => closeDetail());
   $('#eq-view-edit')?.addEventListener('click', () => {
