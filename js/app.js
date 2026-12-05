@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=169';
+} from './config.js?v=170';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=169';
+} from './forecast.js?v=170';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=169';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=169';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=169';
+} from './stats.js?v=170';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=170';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=170';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=169';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=169';
+} from './equipment.js?v=170';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=170';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3242,7 +3242,7 @@ function equipmentLockRowsHtml(row) {
     </div>`;
 }
 
-/** Thiết bị cùng loại ở các CSHT khác — dùng để chặn trùng serial. */
+/** Thiết bị cùng loại ở các CSHT khác và trong Kho — dùng để chặn trùng serial. */
 function equipmentSerialsElsewhere(typeId, csht) {
   const rows = [];
   const current = String(csht || '').trim();
@@ -3252,11 +3252,20 @@ function equipmentSerialsElsewhere(typeId, csht) {
     const maTram = site.maTram || (Array.isArray(site.maTrams) ? site.maTrams[0] : '') || '';
     for (const device of list) rows.push({ device, csht: siteCsht, maTram });
   }
+  for (const row of Object.values(state.equipmentKho || {})) {
+    if (!row || row.status === 'restored' || row.typeId !== typeId) continue;
+    const device = row.device;
+    if (!device || typeof device !== 'object') continue;
+    rows.push({ device, csht: 'Kho', maTram: '' });
+  }
   return rows;
 }
 
 function equipmentSerialConflictMessage(typeDef, hit) {
   const serial = hit?.serial || '';
+  if (hit?.otherCsht === 'Kho') {
+    return `Serial ${serial} đã có trong Kho`;
+  }
   if (hit?.otherCsht) {
     const where = hit.otherMaTram ? formatMaTram(hit.otherMaTram) : hit.otherCsht;
     return `Serial ${serial} đã có trên ${typeDef.title} tại ${where}`;
