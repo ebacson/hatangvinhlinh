@@ -1,5 +1,5 @@
 /** Quản lý thiết bị trạm — root RTDB `equipment/{CSHT_…}` (chủng loại + thông số KT). */
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=171';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=172';
 
 const BASE = '/hatangvinhlinh';
 
@@ -40,6 +40,7 @@ const UNIT_LABELS = {
   he_thong_bao_chay: 'Báo cháy',
   tu_pp_dc: 'Tủ DC',
   he_thong_giam_sat: 'GS',
+  cot_anten: 'Cột',
 };
 
 export function equipmentUnitLabel(typeId) {
@@ -70,7 +71,12 @@ export function equipmentFilledFields(typeDef, device, limit = 8) {
   for (const f of typeDef.fields) {
     const v = device[f.key];
     if (v == null || String(v).trim() === '') continue;
-    out.push({ key: f.key, label: f.label, value: String(v).trim(), group: f.group });
+    out.push({
+      key: f.key,
+      label: f.label,
+      value: equipmentFieldDisplayValue(f, v),
+      group: f.group,
+    });
     if (out.length >= limit) break;
   }
   return out;
@@ -81,7 +87,7 @@ const TYPE_IDS = new Set(equipmentTypes().map((t) => t.id));
 export async function loadEquipmentCatalog() {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=171`)
+    catalogPromise = fetch(`${BASE}/js/equipment-data.json?v=172`)
       .then((r) => {
         if (!r.ok) throw new Error('Không tải được file thiết bị');
         return r.json();
@@ -249,8 +255,33 @@ export function buildEquipmentFieldsHtml(typeDef, values) {
   const typeFields = typeDef.fields.filter((f) => f.group === 'type');
   const techFields = typeDef.fields.filter((f) => f.group === 'tech');
   const inputFor = (f) => {
+    const current = vals[f.key] == null ? '' : String(vals[f.key]);
+    if (Array.isArray(f.options) && f.options.length) {
+      const known = new Set(f.options.map((o) => String(o.value)));
+      const extra =
+        current.trim() && !known.has(current.trim())
+          ? `<option value="${escapeAttr(current.trim())}">${escapeHtml(current.trim())}</option>`
+          : '';
+      return `<select id="eq-f-${escapeAttr(f.key)}" data-eq-key="${escapeAttr(f.key)}">
+                <option value="">—</option>
+                ${extra}
+                ${f.options
+                  .map(
+                    (o) =>
+                      `<option value="${escapeAttr(o.value)}"${
+                        String(o.value) === current.trim() ? ' selected' : ''
+                      }>${escapeHtml(o.label || o.value)}</option>`
+                  )
+                  .join('')}
+              </select>`;
+    }
+    if (f.multiline) {
+      return `<textarea id="eq-f-${escapeAttr(f.key)}" data-eq-key="${escapeAttr(f.key)}" rows="3">${escapeHtml(
+        current
+      )}</textarea>`;
+    }
     const input = `<input id="eq-f-${escapeAttr(f.key)}" data-eq-key="${escapeAttr(f.key)}" type="text"
-                value="${escapeAttr(vals[f.key] == null ? '' : String(vals[f.key]))}"
+                value="${escapeAttr(current)}"
                 autocomplete="off" />`;
     if (!isSerialField(f)) return input;
     return `<div class="eq-input-with-action">
@@ -498,7 +529,15 @@ export function equipmentKhoSnippet(typeDef, device) {
     device?.hang_san_xuat || device?.hang_san_xuat_thiet_bi || device?.nha_san_xuat || ''
   ).trim();
   const model = String(device?.model || '').trim();
-  return [brand, model, serial].filter(Boolean).join(' · ') || typeDef?.title || 'Thiết bị';
+  const base = [brand, model, serial].filter(Boolean);
+  if (base.length) return base.join(' · ');
+  const loai = String(device?.loai_cot || '').trim();
+  const cao = String(device?.do_cao || '').trim();
+  const soHuuField = (typeDef?.fields || []).find((f) => f.key === 'so_huu');
+  const soHuu = equipmentFieldDisplayValue(soHuuField, device?.so_huu);
+  const extra = [loai, cao ? `${cao} m` : '', soHuu].filter(Boolean);
+  if (extra.length) return extra.join(' · ');
+  return typeDef?.title || 'Thiết bị';
 }
 
 export function sortEquipmentHistoryEntries(history) {
@@ -579,7 +618,15 @@ export function countEquipmentDataFields(device) {
  * Còn lại = field cố định của loại (hãng/model/thông số chung).
  */
 const UNIQUE_FIELD_RE =
-  /^(serial|serial_.+|nam_san_xuat|ma_thiet_bi_ip|snmp_ip|ip_thiet_bi|the_tai_san_.+|so_gio_da_chay|dinh_muc_nhien_lieu|ngay_.+|han_dung|so_kg_sau_khi_can|dong_tai|dong_tai_hien_huu|dong_tai_dap_ung_hien_tai|dong_tai_tieu_thu_hien_tai_a|dong_tai_thuc_te_.+|dong_dc_max_tu_nguon|cong_suat_toi_da|dien_ap_nap_noi|dien_ap_thuc_te_.+|tin_hieu_canh_bao_hien_tai|tong_so_module_nan_hien_co|ma_dan_pin_mat_troi|ten_dan_pin_mat_troi)$/i;
+  /^(serial|serial_.+|nam_san_xuat|ma_thiet_bi_ip|snmp_ip|ip_thiet_bi|the_tai_san_.+|so_gio_da_chay|dinh_muc_nhien_lieu|ngay_.+|han_dung|so_kg_sau_khi_can|dong_tai|dong_tai_hien_huu|dong_tai_dap_ung_hien_tai|dong_tai_tieu_thu_hien_tai_a|dong_tai_thuc_te_.+|dong_dc_max_tu_nguon|cong_suat_toi_da|dien_ap_nap_noi|dien_ap_thuc_te_.+|tin_hieu_canh_bao_hien_tai|tong_so_module_nan_hien_co|ma_dan_pin_mat_troi|ten_dan_pin_mat_troi|loai_cot|do_cao|so_huu|ghi_chu)$/i;
+
+/** Giá trị hiển thị: nhãn của danh sách chọn nếu có, không thì nguyên văn. */
+export function equipmentFieldDisplayValue(field, value) {
+  const raw = value == null ? '' : String(value).trim();
+  if (!raw) return '';
+  const opt = (field?.options || []).find((o) => String(o.value) === raw);
+  return opt ? String(opt.label || opt.value) : raw;
+}
 
 export function isUniqueEquipmentField(key) {
   return UNIQUE_FIELD_RE.test(String(key || ''));

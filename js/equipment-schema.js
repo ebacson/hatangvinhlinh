@@ -847,6 +847,51 @@ export const EQUIPMENT_SCHEMA = {
           "group": "tech"
         }
       ]
+    },
+    {
+      "id": "cot_anten",
+      "title": "Cột anten",
+      "fields": [
+        {
+          "key": "loai_cot",
+          "label": "Loại cột",
+          "group": "type",
+          "options": [
+            { "value": "Tự đứng", "label": "Tự đứng" },
+            { "value": "Dây co", "label": "Dây co" },
+            { "value": "Monopole", "label": "Monopole" },
+            { "value": "Trên mái nhà", "label": "Trên mái nhà" }
+          ]
+        },
+        {
+          "key": "so_huu",
+          "label": "Sở hữu",
+          "group": "type",
+          "options": [
+            { "value": "21", "label": "21 — VNPT cho Mobifone thuê cột antenna" },
+            { "value": "22", "label": "22 — VNPT cho Viettel thuê cột antenna" },
+            { "value": "23", "label": "23 — VNPT cho Gtel thuê cột antenna" },
+            { "value": "24", "label": "24 — VNPT cho Vietnamobile thuê cột antenna" },
+            { "value": "25", "label": "25 — Mobifone cho VNPT thuê cột antenna" },
+            { "value": "26", "label": "26 — Viettel cho VNPT thuê cột antenna" },
+            { "value": "27", "label": "27 — Gtel cho VNPT thuê cột antenna" },
+            { "value": "28", "label": "28 — Vietnamobile cho VNPT thuê cột antenna" },
+            { "value": "29", "label": "29 — VNPT thuê cột antenna của đơn vị xã hội hóa" },
+            { "value": "30", "label": "30 — VNPT không chung cột antenna với nhà mạng khác" }
+          ]
+        },
+        {
+          "key": "do_cao",
+          "label": "Độ cao (m)",
+          "group": "tech"
+        },
+        {
+          "key": "ghi_chu",
+          "label": "Ghi chú",
+          "group": "tech",
+          "multiline": true
+        }
+      ]
     }
   ]
 };

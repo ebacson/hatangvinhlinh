@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=171';
+} from './config.js?v=172';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=171';
+} from './forecast.js?v=172';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=171';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=171';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=171';
+} from './stats.js?v=172';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=172';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=172';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -77,9 +77,10 @@ import {
   diffRemovedEquipmentDevices,
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
+  equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=171';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=171';
+} from './equipment.js?v=172';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=172';
 
 
 const app = initializeApp(firebaseConfig);
@@ -2279,7 +2280,7 @@ function equipmentViewFieldsHtml(typeDef, device) {
   const rows = [];
   for (const f of typeDef?.fields || []) {
     const raw = device?.[f.key];
-    const val = raw == null ? '' : String(raw).trim();
+    const val = equipmentFieldDisplayValue(f, raw);
     if (!val) continue;
     rows.push(
       `<div class="eq-view-row"><span class="eq-view-l">${escapeHtml(f.label || f.key)}</span><span class="eq-view-v">${escapeHtml(
