@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=168';
+} from './config.js?v=169';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=168';
+} from './forecast.js?v=169';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=168';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=168';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=168';
+} from './stats.js?v=169';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=169';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=169';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=168';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=168';
+} from './equipment.js?v=169';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=169';
 
 
 const app = initializeApp(firebaseConfig);
@@ -539,6 +539,9 @@ function mergeGeneratorStationGroups(rawList) {
           .filter((x) => x && x !== displayMaTram)
       ),
     ];
+    const mayType = mayNoMember?.mayNoLastAlertType || primary.mayNoLastAlertType || null;
+    const mayStatus =
+      mayNoMember?.deviceStatus?.MAY_NO_EAS || primary.deviceStatus?.MAY_NO_EAS || {};
     out.push({
       ...primary,
       profile: {
@@ -547,12 +550,15 @@ function mergeGeneratorStationGroups(rawList) {
         maCsht: maCsht || primary.profile?.maCsht || null,
       },
       stats,
-      mayNoLastAlertType: mayNoMember?.mayNoLastAlertType || primary.mayNoLastAlertType,
-      mayNoScAtMillis: mayNoMember?.mayNoScAtMillis || primary.mayNoScAtMillis,
+      mayNoLastAlertType: mayType,
+      // Chỉ giữ scAt khi đang SC — tránh SC cũ sau tin khôi phục KP.
+      mayNoScAtMillis: mayType === 'SC' ? mayNoMember?.mayNoScAtMillis || 0 : 0,
       deviceStatus: {
         ...(primary.deviceStatus || {}),
         MAY_NO_EAS:
-          mayNoMember?.deviceStatus?.MAY_NO_EAS || primary.deviceStatus?.MAY_NO_EAS || {},
+          mayType === 'SC'
+            ? mayStatus
+            : { ...mayStatus, scAtMillis: null, scEventTime: null },
       },
       runs,
       displayMaTram,
@@ -561,6 +567,48 @@ function mergeGeneratorStationGroups(rawList) {
     });
   }
   return out;
+}
+
+/** Một lần / phiên: xóa hồ sơ NL trùng trên alias khi node chính đã có mức NL. */
+let fuelSiblingHealDone = false;
+async function healGroupedFuelSiblingProfiles() {
+  if (fuelSiblingHealDone || !state.user || !canManageStations()) return;
+  fuelSiblingHealDone = true;
+  const jobs = [];
+  for (const g of generatorStations()) {
+    if (toNum(g.profile?.lastFuelPercent) == null) continue;
+    for (const mk of g.groupMembers || []) {
+      if (mk === g.stationKey) continue;
+      const raw = state.stations.find((s) => s.stationKey === mk);
+      if (!raw?.profile) continue;
+      const p = raw.profile;
+      const hasFuel =
+        toNum(p.lastFuelPercent) != null ||
+        toNum(p.fuelRateLitersPerHour) != null ||
+        toNum(p.tankCapacityLiters) != null ||
+        !!p.fuelType ||
+        !!String(p.generatorName || '').trim();
+      if (!hasFuel) continue;
+      jobs.push(
+        update(ref(db, `stations/${mk}/profile`), {
+          lastFuelPercent: null,
+          lastFuelTotalRunMinutes: null,
+          lastFuelUpdatedAt: null,
+          fuelType: null,
+          fuelRateLitersPerHour: null,
+          tankCapacityLiters: null,
+          generatorName: null,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+  if (!jobs.length) return;
+  try {
+    await Promise.all(jobs);
+  } catch (_) {
+    fuelSiblingHealDone = false;
+  }
 }
 
 function rawGeneratorStations() {
@@ -5081,6 +5129,7 @@ function bindStationsListener() {
       .sort((a, b) =>
         (a.profile.maTram || a.stationKey).localeCompare(b.profile.maTram || b.stationKey, 'vi')
       );
+    healGroupedFuelSiblingProfiles().catch(() => {});
     scheduleRender();
   });
   onValue(ref(db, 'equipment'), (snap) => {
