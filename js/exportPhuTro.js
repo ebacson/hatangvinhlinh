@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=173';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=173';
-import { BASE, APP_VERSION } from './config.js?v=173';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=174';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=174';
+import { BASE, APP_VERSION } from './config.js?v=174';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -21,6 +21,7 @@ const SHEET_TYPE = {
   'Bình chữa cháy': 'binh_chua_chay',
   'Tủ điện phân phối DC': 'tu_pp_dc',
   'Pin mặt trời': 'he_thong_pin_mat_troi',
+  'Cột anten': 'cot_anten',
 };
 
 /** Loại thiết bị có sheet trong file mẫu, theo thứ tự sheet. */
@@ -269,6 +270,24 @@ function cellForHeader(header, device, typeId, ctx) {
   if (typeId === 'may_nan' && key === 'snmp') {
     return asText(device?.snmp_ip) ? 'Có' : 'Không';
   }
+  if (typeId === 'cot_anten') {
+    if (key === 'hinh_thuc_so_huu') {
+      const owned = asText(device?.so_huu);
+      if (owned) return owned;
+    }
+    if (key === 'chieu_cao_cot' || key === 'chieu_cao_cot_so_voi_mat_dat_m') {
+      const height = asText(device?.do_cao);
+      if (height) return height;
+    }
+    if (key === 'longitude_cua_cot') {
+      const value = asText(ctx.long);
+      if (value) return value;
+    }
+    if (key === 'latitude_cua_cot') {
+      const value = asText(ctx.lat);
+      if (value) return value;
+    }
+  }
   if (ctx.batterySheet) {
     if (key === 'ten') return batteryName(device, ctx);
     if (key === 'xuat_xu') return batteryOrigin(device);
@@ -453,6 +472,8 @@ function rowsForSheet(typeId, sites, sheetName) {
     let batteryIndex = 0;
     const maCsht = String(site.maCsht || '').trim();
     const tenTram = String(site.tenTram || '').trim();
+    const lat = site.lat ?? '';
+    const long = site.long ?? '';
     for (const device of devices) {
       if (!device || typeof device !== 'object') continue;
       if (batterySheet === 'binh' && isBatteryBank(device)) continue;
@@ -463,6 +484,8 @@ function rowsForSheet(typeId, sites, sheetName) {
         stt,
         maCsht,
         tenTram,
+        lat,
+        long,
         cabinetIndex: typeId === 'may_nan' ? cabinetIndex : 0,
         batterySheet,
         batteryIndex: batterySheet ? batteryIndex : 0,
@@ -516,6 +539,8 @@ export function buildPhuTroXlsx(templateBytes, sites, report = {}) {
           stt: row.stt,
           maCsht: row.maCsht,
           tenTram: row.tenTram,
+          lat: row.lat,
+          long: row.long,
           cabinetIndex: row.cabinetIndex,
           batterySheet: row.batterySheet,
           batteryIndex: row.batteryIndex,

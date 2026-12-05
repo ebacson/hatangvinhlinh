@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=173';
+} from './config.js?v=174';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=173';
+} from './forecast.js?v=174';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=173';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=173';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=173';
+} from './stats.js?v=174';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=174';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=174';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -79,8 +79,8 @@ import {
   equipmentKhoSnippet,
   equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=173';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=173';
+} from './equipment.js?v=174';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=174';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3631,6 +3631,8 @@ async function exportEquipmentExcel(typeIds) {
     const sites = list.map((r) => ({
       maCsht: r.maCsht,
       tenTram: r.tenTram,
+      lat: r.lat,
+      long: r.long,
       devices: equipmentDevicesByCsht(r.maCsht),
     }));
     await downloadPhuTroReport({
