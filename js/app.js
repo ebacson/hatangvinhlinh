@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=166';
+} from './config.js?v=167';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=166';
+} from './forecast.js?v=167';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=166';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=166';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=166';
+} from './stats.js?v=167';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=167';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=167';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -78,8 +78,8 @@ import {
   mergeEquipmentPrevWithDraft,
   equipmentKhoSnippet,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=166';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=166';
+} from './equipment.js?v=167';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=167';
 
 
 const app = initializeApp(firebaseConfig);
@@ -316,6 +316,7 @@ function parseStation(key, raw) {
       tankCapacityLiters: toNum(profile.tankCapacityLiters),
       lastFuelPercent: toNum(profile.lastFuelPercent),
       lastFuelTotalRunMinutes: toNum(profile.lastFuelTotalRunMinutes),
+      lastFuelUpdatedAt: toNum(profile.lastFuelUpdatedAt),
       lastEditedBy: profile.lastEditedBy || null,
       lastEditedByUid: profile.lastEditedByUid || null,
       lastEditedAt: toNum(profile.lastEditedAt),
@@ -402,22 +403,23 @@ function stationFuelMergeScore(s) {
 }
 
 function pickBestMayNoMember(members) {
+  // Sự kiện mới nhất thắng — tránh SC cũ trên alias át KP khôi phục mới hơn.
   let best = members[0];
+  let bestAt =
+    toNum(best?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || best?.mayNoScAtMillis || 0;
   for (const m of members) {
-    const bestSc = best?.mayNoLastAlertType === 'SC';
-    const curSc = m?.mayNoLastAlertType === 'SC';
-    if (curSc && !bestSc) {
+    const at = toNum(m?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || m?.mayNoScAtMillis || 0;
+    if (at > bestAt) {
       best = m;
+      bestAt = at;
       continue;
     }
-    if (curSc && bestSc) {
-      if ((m.mayNoScAtMillis || 0) > (best.mayNoScAtMillis || 0)) best = m;
-      continue;
-    }
-    if (!bestSc) {
-      const a = toNum(m?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || 0;
-      const b = toNum(best?.deviceStatus?.MAY_NO_EAS?.lastEventAtMillis) || 0;
-      if (a > b) best = m;
+    if (
+      at === bestAt &&
+      m?.mayNoLastAlertType === 'SC' &&
+      best?.mayNoLastAlertType !== 'SC'
+    ) {
+      best = m;
     }
   }
   return best;
@@ -441,8 +443,8 @@ function groupMemberKeysFor(seed) {
 }
 
 /**
- * Đồng hồ giờ dùng làm mốc đổ NL / dự báo — cùng công thức với merge nhóm.
- * Ưu tiên tổng KP đã gộp, không thấp hơn max stats từng node trong nhóm.
+ * Đồng hồ giờ nhóm = tổng phút KP đã khử trùng (khớp lịch sử / tin khôi phục).
+ * Chỉ fallback sang max stats node khi chưa có events KP.
  */
 function groupFuelMeterMinutes(stationKey) {
   const grouped = findGroupedGeneratorStation(stationKey);
@@ -455,12 +457,29 @@ function groupFuelMeterMinutes(stationKey) {
       ? runSource[0].runs || []
       : dedupeRuns(runSource.flatMap((m) => m.runs || []));
   const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
+  if (totalFromRuns > 0) return totalFromRuns;
   const memberTotals = runSource
     .map((m) => toNum(m.stats?.totalRunMinutes))
     .filter((n) => n != null);
   const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : 0;
-  if (totalFromRuns > 0) return Math.max(totalFromRuns, maxMemberTotal || 0);
   return maxMemberTotal || toNum(seed.stats?.totalRunMinutes) || 0;
+}
+
+/** Phút chạy sau đổ NL: ưu tiên KP kết thúc sau lần cập nhật mức (đúng sau tin khôi phục KP). */
+function runMinutesSinceFuelUpdate(runs, profile, meterTotal) {
+  const fuelUpdatedAt = toNum(profile?.lastFuelUpdatedAt);
+  if (fuelUpdatedAt > 0) {
+    return (runs || []).reduce((sum, r) => {
+      const at = Number(r.at) || 0;
+      if (at <= fuelUpdatedAt) return sum;
+      return sum + (Number(r.minutes) || 0);
+    }, 0);
+  }
+  const fuelBase = toNum(profile?.lastFuelTotalRunMinutes);
+  if (fuelBase != null && meterTotal != null) {
+    return Math.max(0, meterTotal - fuelBase);
+  }
+  return null;
 }
 
 /** Gộp mọi node SL/UL/3G/4G… cùng mã lõi → 1 trạm máy nổ / 1 phép tính NL. */
@@ -493,37 +512,21 @@ function mergeGeneratorStationGroups(rawList) {
         : dedupeRuns(runSource.flatMap((m) => m.runs || []));
     const totalFromRuns = runs.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
 
-    // Một đồng hồ giờ cho cả thẻ / dự báo / mốc đổ NL (tránh max nhóm lệch mốc node chính).
+    // Đồng hồ nhóm = tổng KP đã gộp (tin khôi phục KP cộng đúng phút vào đây).
     let stats = { ...(primary.stats || {}) };
     const memberTotals = runSource
       .map((m) => toNum(m.stats?.totalRunMinutes))
       .filter((n) => n != null);
     const maxMemberTotal = memberTotals.length ? Math.max(...memberTotals) : null;
     const meterTotal =
-      totalFromRuns > 0
-        ? Math.max(totalFromRuns, maxMemberTotal || 0)
-        : maxMemberTotal ?? toNum(stats.totalRunMinutes);
+      totalFromRuns > 0 ? totalFromRuns : maxMemberTotal ?? toNum(stats.totalRunMinutes);
     if (meterTotal != null) {
       stats = { ...stats, totalRunMinutes: meterTotal };
     }
-    const fuelBase = toNum(primary.profile?.lastFuelTotalRunMinutes);
-    if (fuelBase != null && meterTotal != null) {
-      let since = Math.max(0, meterTotal - fuelBase);
-      const primaryTotal = toNum(primary.stats?.totalRunMinutes);
-      const writtenSince = toNum(primary.stats?.runMinutesSinceRefuel);
-      // Mốc đổ từng gắn stats 1 alias; đồng hồ nhóm cao hơn nhiều trong khi node ghi since=0
-      // → coi như vừa đổ (tránh % tụt ảo kiểu VLH008 trước khi lưu lại).
-      if (
-        writtenSince === 0 &&
-        primaryTotal != null &&
-        Math.abs(fuelBase - primaryTotal) <= 5 &&
-        meterTotal - fuelBase >= 30
-      ) {
-        since = 0;
-      }
-      stats = { ...stats, runMinutesSinceRefuel: since };
+    const sinceFromKp = runMinutesSinceFuelUpdate(runs, primary.profile, meterTotal);
+    if (sinceFromKp != null) {
+      stats = { ...stats, runMinutesSinceRefuel: sinceFromKp };
     } else {
-      // Chỉ tin since của node đang giữ hồ sơ NL (primary), không lấy max alias.
       const since = toNum(primary.stats?.runMinutesSinceRefuel);
       if (since != null) stats = { ...stats, runMinutesSinceRefuel: since };
     }
