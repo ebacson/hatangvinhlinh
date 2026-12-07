@@ -864,6 +864,16 @@ export const EQUIPMENT_SCHEMA = {
           ]
         },
         {
+          "key": "so_mat_day_co",
+          "label": "Số mặt dây co",
+          "group": "type",
+          "showWhen": { "key": "loai_cot", "value": "Dây co" },
+          "options": [
+            { "value": "3", "label": "3 mặt" },
+            { "value": "4", "label": "4 mặt" }
+          ]
+        },
+        {
           "key": "so_huu",
           "label": "Sở hữu",
           "group": "type",

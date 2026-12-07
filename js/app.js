@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=174';
+} from './config.js?v=175';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=174';
+} from './forecast.js?v=175';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,14 +45,15 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=174';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=174';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=174';
+} from './stats.js?v=175';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=175';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=175';
 import {
   equipmentTypes,
   equipmentTypeById,
   normalizeEquipment,
   buildEquipmentFieldsHtml,
+  syncEquipmentConditionalFields,
   readEquipmentFormValues,
   equipmentPayload,
   equipmentUnitLabel,
@@ -79,8 +80,8 @@ import {
   equipmentKhoSnippet,
   equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=174';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=174';
+} from './equipment.js?v=175';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=175';
 
 
 const app = initializeApp(firebaseConfig);
@@ -4123,6 +4124,7 @@ function renderEquipmentEditor(csht, forceFields = false) {
   if (fields && typeDef && (forceFields || fields.dataset.stamp !== stamp)) {
     fields.innerHTML = buildEquipmentFieldsHtml(typeDef, list[equipmentDraft.index] || {});
     fields.dataset.stamp = stamp;
+    syncEquipmentConditionalFields(fields);
   }
   // Đổ list mẫu theo đúng thiết bị đang mở (không giữ value loại TB trước đó).
   fillKindSelect(equipmentDraft.typeId, '');
@@ -5021,6 +5023,13 @@ function bindEvents() {
   });
   $('#eq-add-device')?.addEventListener('click', addEquipmentDevice);
   $('#eq-delete-device')?.addEventListener('click', deleteEquipmentDeviceFromDraft);
+  $('#eq-fields')?.addEventListener('change', (e) => {
+    const key = e.target?.getAttribute?.('data-eq-key');
+    if (key !== 'loai_cot') return;
+    const root = $('#eq-fields');
+    syncEquipmentConditionalFields(root);
+    captureEquipmentFormIntoDraft();
+  });
   $('#eq-fields')?.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-eq-qr]');
     if (!btn) return;
