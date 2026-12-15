@@ -860,7 +860,10 @@ export const EQUIPMENT_SCHEMA = {
             { "value": "Tự đứng", "label": "Tự đứng" },
             { "value": "Dây co", "label": "Dây co" },
             { "value": "Monopole", "label": "Monopole" },
-            { "value": "Trên mái nhà", "label": "Trên mái nhà" }
+            { "value": "Trên mái nhà", "label": "Trên mái nhà" },
+            { "value": "Cột sắt", "label": "Cột sắt" },
+            { "value": "Bê tông", "label": "Bê tông" },
+            { "value": "KC", "label": "KC" }
           ]
         },
         {
@@ -887,7 +890,8 @@ export const EQUIPMENT_SCHEMA = {
             { "value": "27", "label": "27 — Gtel cho VNPT thuê cột antenna" },
             { "value": "28", "label": "28 — Vietnamobile cho VNPT thuê cột antenna" },
             { "value": "29", "label": "29 — VNPT thuê cột antenna của đơn vị xã hội hóa" },
-            { "value": "30", "label": "30 — VNPT không chung cột antenna với nhà mạng khác" }
+            { "value": "30", "label": "30 — VNPT không chung cột antenna với nhà mạng khác" },
+            { "value": "10", "label": "10 — VNPT không chung nhà trạm với nhà mạng khác" }
           ]
         },
         {

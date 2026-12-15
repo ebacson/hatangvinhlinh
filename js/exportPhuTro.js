@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=177';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=177';
-import { BASE, APP_VERSION } from './config.js?v=177';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=178';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=178';
+import { BASE, APP_VERSION } from './config.js?v=178';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -278,6 +278,9 @@ function cellForHeader(header, device, typeId, ctx) {
         if (faces === '3') return 'Dây co  3 mặt';
         if (faces === '4') return 'Dây co  4 mặt';
       }
+      if (kind === 'Cột sắt') return 'CS';
+      if (kind === 'Bê tông') return 'BT';
+      if (kind === 'KC') return 'KC';
       if (kind) return kind;
     }
     if (key === 'hinh_thuc_so_huu') {
