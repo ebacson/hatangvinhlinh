@@ -881,6 +881,7 @@ export const EQUIPMENT_SCHEMA = {
           "label": "Sở hữu",
           "group": "type",
           "options": [
+            { "value": "20", "label": "20 — VNPT không chung cột antenna với nhà mạng khác" },
             { "value": "21", "label": "21 — VNPT cho Mobifone thuê cột antenna" },
             { "value": "22", "label": "22 — VNPT cho Viettel thuê cột antenna" },
             { "value": "23", "label": "23 — VNPT cho Gtel thuê cột antenna" },
@@ -890,7 +891,6 @@ export const EQUIPMENT_SCHEMA = {
             { "value": "27", "label": "27 — Gtel cho VNPT thuê cột antenna" },
             { "value": "28", "label": "28 — Vietnamobile cho VNPT thuê cột antenna" },
             { "value": "29", "label": "29 — VNPT thuê cột antenna của đơn vị xã hội hóa" },
-            { "value": "30", "label": "30 — VNPT không chung cột antenna với nhà mạng khác" },
             { "value": "10", "label": "10 — VNPT không chung nhà trạm với nhà mạng khác" }
           ]
         },
