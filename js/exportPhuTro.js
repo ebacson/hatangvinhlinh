@@ -2,9 +2,9 @@
  * Xuất báo cáo phụ trợ đúng file mẫu TemplatePhuTroUpdate.xlsx.
  * Giữ nguyên sheet, tiêu đề, header, danh mục. Cột có (*) trống thì ghi KC.
  */
-import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=176';
-import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=176';
-import { BASE, APP_VERSION } from './config.js?v=176';
+import { unzipSync, zipSync, strFromU8, strToU8 } from './fflate.js?v=177';
+import { EQUIPMENT_SCHEMA } from './equipment-schema.js?v=177';
+import { BASE, APP_VERSION } from './config.js?v=177';
 
 /** Sheet nhập liệu có dữ liệu trong app → typeId. Sheet khác giữ nguyên mẫu. */
 const SHEET_TYPE = {
@@ -177,7 +177,7 @@ function batteryVoltage(device) {
   return Number.isFinite(value) ? value : null;
 }
 
-/** Điện áp 2 V hoặc 12 V là tổ ắc quy. Điện áp khác là bình. */
+/** 2 V hoặc 12 V: không có công nghệ thì mặc định GEL. */
 function isBatteryBank(device) {
   const voltage = batteryVoltage(device);
   return voltage === 2 || voltage === 12;
@@ -485,7 +485,6 @@ function rowsForSheet(typeId, sites, sheetName) {
     const long = site.long ?? '';
     for (const device of devices) {
       if (!device || typeof device !== 'object') continue;
-      if (batterySheet === 'binh' && isBatteryBank(device)) continue;
       stt += 1;
       if (typeId === 'may_nan') cabinetIndex += 1;
       if (batterySheet) batteryIndex += 1;
