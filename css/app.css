@@ -1934,12 +1934,31 @@ main {
   display: flex;
 }
 
-.export-type-list {
+.export-picker-body {
   overflow: auto;
+  min-height: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  gap: 14px;
   padding-bottom: 8px;
+}
+
+.export-picker-title {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #6d8298;
+}
+
+.export-picker-body .search-wrap {
+  margin-top: 8px;
+}
+
+.export-type-list {
+  display: flex;
+  flex-direction: column;
 }
 
 .export-type-all,

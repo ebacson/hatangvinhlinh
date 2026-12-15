@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/app.css?v=175" />
+    <link rel="stylesheet" href="css/app.css?v=176" />
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
@@ -426,20 +426,46 @@
       </nav>
 
       <div id="export-type-backdrop" class="export-type-backdrop" hidden></div>
-      <aside id="export-type-sheet" class="export-type-sheet" hidden aria-label="Chọn loại thiết bị xuất báo cáo">
+      <aside id="export-type-sheet" class="export-type-sheet" hidden aria-label="Chọn loại thiết bị và mã CSHT để xuất báo cáo">
         <div class="sheet-handle" aria-hidden="true"></div>
         <div class="sheet-header">
           <div class="sheet-heading">
             <h2>Xuất báo cáo</h2>
-            <p class="sheet-sub">Chọn ít nhất một loại thiết bị</p>
+            <p class="sheet-sub">Chọn ít nhất một loại thiết bị và một mã CSHT</p>
           </div>
           <button type="button" class="sheet-close" id="export-type-close" aria-label="Đóng">✕</button>
         </div>
-        <label class="export-type-all">
-          <input type="checkbox" id="export-type-all" checked />
-          <span>Tất cả</span>
-        </label>
-        <div id="export-type-list" class="export-type-list"></div>
+        <div class="export-picker-body">
+          <section>
+            <h3 class="export-picker-title">Loại thiết bị</h3>
+            <label class="export-type-all">
+              <input type="checkbox" id="export-type-all" checked />
+              <span>Tất cả</span>
+            </label>
+            <div id="export-type-list" class="export-type-list"></div>
+          </section>
+          <section>
+            <h3 class="export-picker-title">Mã CSHT</h3>
+            <label class="search-wrap" for="export-csht-search">
+              <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
+                <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input
+                id="export-csht-search"
+                class="search"
+                type="search"
+                placeholder="Tìm mã CSHT, mã trạm hoặc tên…"
+                autocomplete="off"
+              />
+            </label>
+            <label class="export-type-all">
+              <input type="checkbox" id="export-csht-all" checked />
+              <span>Tất cả</span>
+            </label>
+            <div id="export-csht-list" class="export-type-list"></div>
+          </section>
+        </div>
         <div class="sheet-actions">
           <button type="button" class="btn sheet-save" id="export-type-go">Xuất</button>
         </div>
@@ -696,6 +722,6 @@
       <button type="button" id="update-reload" class="btn update-banner-btn">Cập nhật ngay</button>
     </div>
 
-    <script type="module" src="js/app.js?v=175"></script>
+    <script type="module" src="js/app.js?v=176"></script>
   </body>
 </html>

@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=175';
+} from './config.js?v=176';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=175';
+} from './forecast.js?v=176';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=175';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=175';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=175';
+} from './stats.js?v=176';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=176';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=176';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -80,8 +80,8 @@ import {
   equipmentKhoSnippet,
   equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=175';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=175';
+} from './equipment.js?v=176';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=176';
 
 
 const app = initializeApp(firebaseConfig);
@@ -133,6 +133,8 @@ const state = {
   equipmentGeoFilter: 'all',
   /** null = tất cả loại. Mảng id khi xuất một phần. */
   exportTypeIds: null,
+  /** null = tất cả mã CSHT. Mảng mã khi xuất một phần. */
+  exportCshtIds: null,
   /** Vị trí GPS hiện tại: { lat, lng, accuracy, at } | null */
   geo: null,
   geoLocating: false,
@@ -3559,22 +3561,51 @@ function exportTypeBoxes() {
   return [...document.querySelectorAll('#export-type-list input[name="export-type"]')];
 }
 
+function exportCshtBoxes() {
+  return [...document.querySelectorAll('#export-csht-list input[name="export-csht"]')];
+}
+
 function selectedExportTypeIds() {
   return exportTypeBoxes()
     .filter((box) => box.checked)
     .map((box) => box.value);
 }
 
-function syncExportTypePicker() {
-  const boxes = exportTypeBoxes();
+function selectedExportCshtIds() {
+  return exportCshtBoxes()
+    .filter((box) => box.checked)
+    .map((box) => box.value);
+}
+
+function syncExportGroup(boxes, all) {
   const picked = boxes.filter((box) => box.checked).length;
-  const all = $('#export-type-all');
   if (all) {
     all.checked = boxes.length > 0 && picked === boxes.length;
     all.indeterminate = picked > 0 && picked < boxes.length;
   }
+  return picked;
+}
+
+function syncExportPicker() {
+  const typePicked = syncExportGroup(exportTypeBoxes(), $('#export-type-all'));
+  const cshtPicked = syncExportGroup(exportCshtBoxes(), $('#export-csht-all'));
   const go = $('#export-type-go');
-  if (go) go.disabled = picked === 0;
+  if (go) go.disabled = typePicked === 0 || cshtPicked === 0;
+}
+
+function filterExportCshtList() {
+  const q = String($('#export-csht-search')?.value || '')
+    .trim()
+    .toLowerCase();
+  const compact = q.replace(/\s+/g, '');
+  for (const row of document.querySelectorAll('#export-csht-list .export-type-item')) {
+    if (!q) {
+      row.hidden = false;
+      continue;
+    }
+    const hay = String(row.dataset.hay || '').toLowerCase();
+    row.hidden = !hay.includes(q) && !hay.replace(/\s+/g, '').includes(compact);
+  }
 }
 
 function openExportTypeSheet() {
@@ -3584,19 +3615,36 @@ function openExportTypeSheet() {
     return;
   }
   const types = phuTroExportTypes();
-  const picked = Array.isArray(state.exportTypeIds) ? new Set(state.exportTypeIds) : null;
+  const pickedTypes = Array.isArray(state.exportTypeIds) ? new Set(state.exportTypeIds) : null;
   const host = $('#export-type-list');
-  if (!host) return;
+  const cshtHost = $('#export-csht-list');
+  if (!host || !cshtHost) return;
   host.innerHTML = types
     .map((type) => {
-      const on = !picked || picked.has(type.id);
+      const on = !pickedTypes || pickedTypes.has(type.id);
       return `<label class="export-type-item">
         <input type="checkbox" name="export-type" value="${type.id}" ${on ? 'checked' : ''} />
         <span>${escapeHtml(type.title)}</span>
       </label>`;
     })
     .join('');
-  syncExportTypePicker();
+  const pickedCsht = Array.isArray(state.exportCshtIds) ? new Set(state.exportCshtIds) : null;
+  const sites = [...list].sort((a, b) => String(a.maCsht).localeCompare(String(b.maCsht), 'vi'));
+  cshtHost.innerHTML = sites
+    .map((site) => {
+      const on = !pickedCsht || pickedCsht.has(site.maCsht);
+      const tram = formatMaTram(site.maTram);
+      const label = [site.maCsht, tram, site.tenTram].filter(Boolean).join(' · ');
+      const hay = `${site.maCsht} ${tram} ${site.tenTram || ''}`;
+      return `<label class="export-type-item" data-hay="${escapeAttr(hay)}">
+        <input type="checkbox" name="export-csht" value="${escapeAttr(site.maCsht)}" ${on ? 'checked' : ''} />
+        <span>${escapeHtml(label)}</span>
+      </label>`;
+    })
+    .join('');
+  const search = $('#export-csht-search');
+  if (search) search.value = '';
+  syncExportPicker();
   const backdrop = $('#export-type-backdrop');
   const sheet = $('#export-type-sheet');
   if (backdrop) backdrop.hidden = false;
@@ -3610,7 +3658,7 @@ function closeExportTypeSheet() {
   if (sheet) sheet.hidden = true;
 }
 
-async function exportEquipmentExcel(typeIds) {
+async function exportEquipmentExcel(typeIds, cshtIds) {
   const types = phuTroExportTypes();
   const allowed = new Set(types.map((type) => type.id));
   const selected = [...new Set((typeIds || []).map(String))].filter((id) => allowed.has(id));
@@ -3618,13 +3666,22 @@ async function exportEquipmentExcel(typeIds) {
     toast('Chọn ít nhất một loại thiết bị');
     return;
   }
-  const list = filteredEquipmentSites({ all: true });
+  const allSites = filteredEquipmentSites({ all: true });
+  const allowedCsht = new Set(allSites.map((r) => r.maCsht));
+  const selectedCsht = [...new Set((cshtIds || []).map(String))].filter((id) => allowedCsht.has(id));
+  if (!selectedCsht.length) {
+    toast('Chọn ít nhất một mã CSHT');
+    return;
+  }
+  const chosenCsht = new Set(selectedCsht);
+  const list = allSites.filter((r) => chosenCsht.has(r.maCsht));
   if (!list.length) {
     toast('Không có CSHT nào để xuất');
     return;
   }
   closeExportTypeSheet();
   state.exportTypeIds = selected.length === types.length ? null : selected;
+  state.exportCshtIds = selectedCsht.length === allSites.length ? null : selectedCsht;
   const btn = $('#equipment-export-excel');
   if (btn) btn.disabled = true;
   toast('Đang xuất báo cáo…');
@@ -3653,7 +3710,7 @@ async function exportEquipmentExcel(typeIds) {
         ),
       0
     );
-    toast(`Đã xuất ${selected.length} loại · ${deviceCount} thiết bị`);
+    toast(`Đã xuất ${selected.length} loại · ${list.length} CSHT · ${deviceCount} thiết bị`);
   } catch (err) {
     console.error(err);
     toast('Không xuất được báo cáo');
@@ -4850,12 +4907,19 @@ function bindEvents() {
     const on = e.target.checked;
     for (const box of exportTypeBoxes()) box.checked = on;
     e.target.indeterminate = false;
-    const go = $('#export-type-go');
-    if (go) go.disabled = !on;
+    syncExportPicker();
   });
-  $('#export-type-list')?.addEventListener('change', syncExportTypePicker);
+  $('#export-type-list')?.addEventListener('change', syncExportPicker);
+  $('#export-csht-all')?.addEventListener('change', (e) => {
+    const on = e.target.checked;
+    for (const box of exportCshtBoxes()) box.checked = on;
+    e.target.indeterminate = false;
+    syncExportPicker();
+  });
+  $('#export-csht-list')?.addEventListener('change', syncExportPicker);
+  $('#export-csht-search')?.addEventListener('input', filterExportCshtList);
   $('#export-type-go')?.addEventListener('click', () => {
-    exportEquipmentExcel(selectedExportTypeIds());
+    exportEquipmentExcel(selectedExportTypeIds(), selectedExportCshtIds());
   });
   $('#equipment-list')?.addEventListener('click', (e) => {
     const editSiteBtn = e.target.closest('[data-action="eq-site-edit"][data-csht]');

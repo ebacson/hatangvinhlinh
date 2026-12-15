@@ -1,37 +1,37 @@
-const CACHE = 'htvl-v175';
+const CACHE = 'htvl-v176';
 const BASE = '/hatangvinhlinh';
 const ASSETS = [
   `${BASE}/`,
   `${BASE}/index.html`,
-  `${BASE}/index.html?v=175`,
+  `${BASE}/index.html?v=176`,
   `${BASE}/css/app.css`,
-  `${BASE}/css/app.css?v=175`,
+  `${BASE}/css/app.css?v=176`,
   `${BASE}/js/app.js`,
-  `${BASE}/js/app.js?v=175`,
+  `${BASE}/js/app.js?v=176`,
   `${BASE}/js/config.js`,
-  `${BASE}/js/config.js?v=175`,
+  `${BASE}/js/config.js?v=176`,
   `${BASE}/js/forecast.js`,
-  `${BASE}/js/forecast.js?v=175`,
+  `${BASE}/js/forecast.js?v=176`,
   `${BASE}/js/stats.js`,
-  `${BASE}/js/stats.js?v=175`,
+  `${BASE}/js/stats.js?v=176`,
   `${BASE}/js/exportExcel.js`,
-  `${BASE}/js/exportExcel.js?v=175`,
+  `${BASE}/js/exportExcel.js?v=176`,
   `${BASE}/js/exportPhuTro.js`,
-  `${BASE}/js/exportPhuTro.js?v=175`,
+  `${BASE}/js/exportPhuTro.js?v=176`,
   `${BASE}/js/fflate.js`,
-  `${BASE}/js/fflate.js?v=175`,
+  `${BASE}/js/fflate.js?v=176`,
   `${BASE}/assets/TemplatePhuTroUpdate.xlsx`,
-  `${BASE}/assets/TemplatePhuTroUpdate.xlsx?v=175`,
+  `${BASE}/assets/TemplatePhuTroUpdate.xlsx?v=176`,
   `${BASE}/js/equipment.js`,
-  `${BASE}/js/equipment.js?v=175`,
+  `${BASE}/js/equipment.js?v=176`,
   `${BASE}/js/equipment-schema.js`,
-  `${BASE}/js/equipment-schema.js?v=175`,
+  `${BASE}/js/equipment-schema.js?v=176`,
   `${BASE}/js/equipment-data.json`,
-  `${BASE}/js/equipment-data.json?v=175`,
+  `${BASE}/js/equipment-data.json?v=176`,
   `${BASE}/js/qr-scan.js`,
-  `${BASE}/js/qr-scan.js?v=175`,
+  `${BASE}/js/qr-scan.js?v=176`,
   `${BASE}/js/jsqr.min.js`,
-  `${BASE}/js/jsqr.min.js?v=175`,
+  `${BASE}/js/jsqr.min.js?v=176`,
   `${BASE}/manifest.webmanifest`,
   `${BASE}/icons/icon-192.png`,
   `${BASE}/icons/icon-512.png`,
@@ -99,7 +99,7 @@ self.addEventListener('fetch', (event) => {
         .catch(() =>
           caches
             .match(req)
-            .then((c) => c || caches.match(`${BASE}/index.html`) || caches.match(`${BASE}/index.html?v=175`))
+            .then((c) => c || caches.match(`${BASE}/index.html`) || caches.match(`${BASE}/index.html?v=176`))
         )
     );
     return;
