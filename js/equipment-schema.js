@@ -900,6 +900,16 @@ export const EQUIPMENT_SCHEMA = {
           "group": "tech"
         },
         {
+          "key": "ma",
+          "label": "Mã",
+          "group": "tech"
+        },
+        {
+          "key": "ngay_su_dung",
+          "label": "Ngày sử dụng",
+          "group": "tech"
+        },
+        {
           "key": "ghi_chu",
           "label": "Ghi chú",
           "group": "tech",
