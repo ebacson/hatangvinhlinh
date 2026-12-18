@@ -29,7 +29,7 @@ import {
   ALERT_TABS,
   LONG_RUN_MS,
   LOW_FUEL_PERCENT,
-} from './config.js?v=180';
+} from './config.js?v=181';
 import {
   stationForecast,
   forecastFuelPercentDuringActiveAlert,
@@ -37,7 +37,7 @@ import {
   formatDuration,
   formatMillis,
   formatPercent,
-} from './forecast.js?v=180';
+} from './forecast.js?v=181';
 import {
   extractMayNoRuns,
   dedupeRuns,
@@ -45,9 +45,9 @@ import {
   formatPeriodLabel,
   fuelTypeLabel,
   formatLiters,
-} from './stats.js?v=180';
-import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=180';
-import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=180';
+} from './stats.js?v=181';
+import { downloadExcelWorkbook, safeFilePart } from './exportExcel.js?v=181';
+import { downloadPhuTroReport, exportStamp, phuTroExportTypes } from './exportPhuTro.js?v=181';
 import {
   equipmentTypes,
   equipmentTypeById,
@@ -80,8 +80,8 @@ import {
   equipmentKhoSnippet,
   equipmentFieldDisplayValue,
   sortEquipmentHistoryEntries,
-} from './equipment.js?v=180';
-import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=180';
+} from './equipment.js?v=181';
+import { openQrScanner, closeQrScanner, isQrScannerOpen } from './qr-scan.js?v=181';
 
 
 const app = initializeApp(firebaseConfig);
@@ -3719,13 +3719,21 @@ async function exportEquipmentExcel(typeIds, cshtIds) {
   }
 }
 
+/**
+ * Tìm thiết bị chỉ theo: số serial, model, tên thiết bị (loại), tên/mã trạm, mã CSHT.
+ * `extra` = chuỗi tên trạm + mã trạm + mã CSHT (không gồm lý do thu hồi, người thao tác…).
+ */
 function equipmentCatalogHaystack(typeDef, device, extra) {
-  const parts = (typeDef?.fields || [])
-    .map((f) => device?.[f.key])
-    .filter((v) => v != null && String(v).trim() !== '');
-  return `${typeDef?.title || ''} ${typeDef?.id || ''} ${parts.join(' ')} ${extra || ''}`
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
+  const serialParts = (typeDef?.fields || [])
+    .filter((f) => /serial/i.test(f.key))
+    .map((f) => device?.[f.key]);
+  const parts = [
+    typeDef?.title,
+    device?.model,
+    ...serialParts,
+    extra,
+  ].filter((v) => v != null && String(v).trim() !== '');
+  return parts.join(' ').toLowerCase().replace(/\s+/g, ' ');
 }
 
 function collectEquipmentCatalog() {
@@ -3750,7 +3758,15 @@ function collectEquipmentCatalog() {
           hay: equipmentCatalogHaystack(
             typeDef,
             device,
-            `${placeLabel} ${csht} ${site.maTram || ''} ${site.tenTram || ''}`
+            [
+              csht,
+              site.maTram,
+              formatMaTram(site.maTram),
+              ...(Array.isArray(site.maTrams) ? site.maTrams : []),
+              site.tenTram,
+            ]
+              .filter(Boolean)
+              .join(' ')
           ),
         });
       });
@@ -3772,9 +3788,9 @@ function collectEquipmentCatalog() {
       hay: equipmentCatalogHaystack(
         typeDef,
         row.device,
-        `kho ${row.fromCsht || ''} ${row.fromMaTram || ''} ${row.fromTenTram || ''} ${row.removedBy || ''} ${
-          row.removeReason || ''
-        }`
+        [row.fromCsht, row.fromMaTram, formatMaTram(row.fromMaTram), row.fromTenTram]
+          .filter(Boolean)
+          .join(' ')
       ),
     });
   }
